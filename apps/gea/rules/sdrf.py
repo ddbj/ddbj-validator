@@ -3,7 +3,7 @@
 ヘッダ＋行から判定できる metadata チェックを実装（node グラフ全走査を要する一部の属性注釈チェックは今後）。
 """
 import re
-from apps.gea.rules.base import GeaRule, null_values
+from apps.gea.rules.base import GeaRule, null_values, rows_with_run_accession
 from common.text import is_blank as _empty
 from common.magetab.columns import matches_any as _matches_any, matches_any_header as _matches_any_header
 
@@ -465,7 +465,6 @@ class GEA_RC0002(GeaRule):
 #: 気づけないため大文字小文字は区別しない。
 RAW_NONE_MAGIC_WORD = "none"
 
-
 class GEA_SR0003(GeaRule):
     """raw data file に magic word `none` が書かれている行を知らせる（2026-09-18）。
 
@@ -475,6 +474,12 @@ class GEA_SR0003(GeaRule):
     対象列は `sdrf.raw_none_columns`（= `Raw Data File`）。旧名 `Array Data File` / `Array Data Matrix File` は移行で `Raw Data File` に
     変換されるので対象にしない（変換後の列を見る）。
     空セルは対象外（値が無いこと自体は別のルールの担当）。同名列が複数あってもセル単位で判定する。
+
+    **同じ行に Run accession がある `none` は対象にしない**（2026-11-28、ddbj-apps からの依頼）。
+    sequencing の raw は DRA にあり Run accession で参照するので、その行は「raw が無い」行ではない
+    （登録者が手で `none` と書くことがある）。ddbj-apps は `none` の行がある submission の採番を
+    キュレータの承認まで止めるが、Run accession のある行は数えない。warning もそれに揃える。
+    Run 列が空・`missing` などの null 値・Experiment（DRX）だけの行は、今までどおり warning。
     """
     rule_id = "GEA_SR0003"; level = "warning"; target = "SDRF"
     description = "Raw data file is missing."
@@ -484,9 +489,12 @@ class GEA_SR0003(GeaRule):
             return []
         from common.magetab.biosample import assay_name
         out = []
+        has_run = rows_with_run_accession(sub.sdrf)
         for col in _sdrf_def(context).get("raw_none_columns", []):
             for i in sub.sdrf.col_indices(col):
                 for ri, row in enumerate(sub.sdrf.rows):
+                    if ri in has_run:
+                        continue                       # raw は DRA にある（Run accession で参照）
                     v = (row[i] if i < len(row) else "").strip()
                     if v.lower() == RAW_NONE_MAGIC_WORD:
                         out.append(self.result(
