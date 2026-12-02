@@ -76,6 +76,11 @@ EXPECTED = {
     # Comment[SRA_RUN] の Run accession は残す。raw は DRA にあるので SR0003 は **出ない**
     # （Run accession の無い none は上の SR0003-craft / rawless-craft が担保する）
     "SR0003-run-craft": set(),
+    # crafted fixture（E-GEAD-1114 派生・2026-12-02 追加）: Submission Portal が配る sequencing の SDRF の形。
+    # Raw Data File は全行空、raw は Comment[SRA_RUN] の DRR で DRA を参照 → ADN0001 は **出ない**
+    "ADN0001-run-craft": set(),
+    # 同じ形で 1 行目だけ Comment[SRA_RUN] も空にする → Run の無い行が空なので ADN0001 は今までどおり error
+    "ADN0001-craft": {"GEA_ADN0001"},
     # crafted fixture（E-GEAD-1104 派生・2026-09-24 追加）: ヘッダー行の形の 2 ケース。
     # どちらも「書いた値が黙って捨てられる」ため、以前は 0 error 0 warning で素通りしていた。
     "SR0014-craft": {"GEA_SR0014"},   # Raw Data File の右に名前の無い列（値あり）

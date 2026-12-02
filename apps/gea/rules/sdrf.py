@@ -3,7 +3,7 @@
 ヘッダ＋行から判定できる metadata チェックを実装（node グラフ全走査を要する一部の属性注釈チェックは今後）。
 """
 import re
-from apps.gea.rules.base import GeaRule, null_values
+from apps.gea.rules.base import GeaRule, null_values, rows_with_run_accession
 from common.text import is_blank as _empty
 from common.magetab.columns import matches_any as _matches_any, matches_any_header as _matches_any_header
 
@@ -465,28 +465,6 @@ class GEA_RC0002(GeaRule):
 #: 気づけないため大文字小文字は区別しない。
 RAW_NONE_MAGIC_WORD = "none"
 
-#: Run accession を書く列。`Comment[DRA Run]` は旧 GEA の列名。
-#: ddbj-apps の `apps/magetab/parsers.py`（`SDRF_RUN_COLS`）と同じ並びにしておく（判定を食い違わせない）。
-SDRF_RUN_COLUMNS = ("Comment[SRA_RUN]", "Comment[DRA Run]")
-
-#: Run accession の形（DRR / ERR / SRR）。セルのどこかにあれば可（search）。
-#: Experiment（DRX…）は Run ではないので当たらない。ddbj-apps の `has_run_accession` と同じ正規表現。
-_RUN_ACCESSION = re.compile(r"\b[DES]RR\d+\b")
-
-
-def _rows_with_run_accession(sdrf):
-    """Run accession が書いてある行の番号（0 始まり）の集合。
-
-    Run 列が複数（同名列の重複・新旧の列名の併存）あっても、どれか 1 つに書いてあればその行は可。
-    行単位で見る（ほかの行の Run accession は数えない）。
-    """
-    idxs = [i for col in SDRF_RUN_COLUMNS for i in sdrf.col_indices(col)]
-    if not idxs:
-        return set()
-    return {ri for ri, row in enumerate(sdrf.rows)
-            if any(i < len(row) and _RUN_ACCESSION.search(row[i]) for i in idxs)}
-
-
 class GEA_SR0003(GeaRule):
     """raw data file に magic word `none` が書かれている行を知らせる（2026-09-18）。
 
@@ -511,7 +489,7 @@ class GEA_SR0003(GeaRule):
             return []
         from common.magetab.biosample import assay_name
         out = []
-        has_run = _rows_with_run_accession(sub.sdrf)
+        has_run = rows_with_run_accession(sub.sdrf)
         for col in _sdrf_def(context).get("raw_none_columns", []):
             for i in sub.sdrf.col_indices(col):
                 for ri, row in enumerate(sub.sdrf.rows):

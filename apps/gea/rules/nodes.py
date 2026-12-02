@@ -3,7 +3,7 @@
 node の incoming edge に付随する protocol type を graph.py で解決して判定する。
 """
 import re
-from apps.gea.rules.base import GeaRule
+from apps.gea.rules.base import GeaRule, rows_with_run_accession, submission_type
 from apps.gea.graph import build_graph
 from common.text import is_blank as _empty
 
@@ -495,8 +495,25 @@ class GEA_SM0001(GeaRule):
 # rule ID の ADN / ADMN / DADN / DADMN は旧 MAGE-TAB の node 名（ArrayData / DerivedArrayData …）由来で、
 # 既に配布済みなので**そのまま**。deprecated な ADMN / DADMN の message は当時の検査内容の記録として残す。
 class GEA_ADN0001(_ColPresentButEmpty):
+    """`Raw Data File` の列はあるのに全行が空なら error。
+
+    **sequencing で全行に Run accession があるときは出さない**（2026-12-02、ddbj-apps からの依頼）。
+    sequencing の raw（fastq / BAM）は DRA に登録済みで `Comment[SRA_RUN]` の Run accession で参照する。
+    Submission Portal は DRA タブで選んだ Run から SDRF を作り、`Raw Data File` は空欄で配るので、
+    そのまま上げても error にならないようにする（列は残すが値は入れない、2026-09-21 の方針）。
+    Run accession の無い行（空・DRX だけ）が 1 行でもあれば今までどおり error。
+    microarray / Xenium / Other は Run の列が無いので変わらない。
+    """
     rule_id = "GEA_ADN0001"; level = "error"; target = "SDRF/RawDataFile"; _col = "Raw Data File"
     description = "A raw data file must have a name."
+
+    def validate(self, sub, context):
+        out = super().validate(sub, context)
+        if out and submission_type(sub, context) == "sequencing":
+            # 全行が空なので「空の行のすべてに Run accession」＝「全行に Run accession」
+            if len(rows_with_run_accession(sub.sdrf)) == len(sub.sdrf.rows):
+                return []
+        return out
 
 
 class GEA_ADMN0001(_ColPresentButEmpty):
