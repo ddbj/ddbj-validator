@@ -10,6 +10,7 @@
 from pathlib import Path
 from apps.ddbj.autofix.proposal import build_proposal, update_qualifier_action
 from apps.ddbj.utils.features import get_features, is_common_template_feature
+from apps.ddbj.utils.locus_tag import add_locus_tag_separator, locus_tag_prefix, split_locus_tag
 from common.format import fix_insdc_lat_lon
 from common.insdc_missing import is_missing_value
 
@@ -286,11 +287,30 @@ def _propose_missing_qualifier_additions(record, entry_id, valid_samds, bs_data,
     return proposals
 
 
+def _locus_tag_features(record):
+    """{locus_tag: [feature, ...]}。パーサーの索引（features_by_locus_tag）が無いときは feature を走査する。"""
+    index = getattr(record, "features_by_locus_tag", None)
+    if index:
+        return index
+    out = {}
+    for f in record.features:
+        tags = f.qualifiers.get("locus_tag") or []
+        if tags:
+            out.setdefault(tags[0], []).append(f)
+    return out
+
+
 def _propose_locus_tag_prefix_sync(record, entry_id, valid_samds, bs_data, ann_path, emit_additions=False):
     """locus_tag prefix を BioSample の locus_tag_prefix と突合し、一括修正提案を作る。
 
     emit_additions=True (-b 時) かつ BioSample に locus_tag_prefix が無い場合、ann の locus_tag の
     先頭（最初の '_' より前）を prefix として「属性追加候補」を emit する。
+
+    `_` の無い locus_tag は prefix の切れ目が分からないので **prefix の不一致として扱わない**（2026-12-03）。
+    以前は tag 全体を prefix とみなし、ID を捨てて BioSample の prefix だけに書き換えていた
+    （NSUB004280: `TAOKI000000100` → `TAOKI`。全 locus_tag が同じ値になった）。
+    代わりに tag が BioSample の prefix で始まるときだけ `_` を補う（`TAOKI000000100` → `TAOKI_000000100`）。
+    どの書き換えも、結果が entry 内の別の locus_tag と同じになるものは提案しない（重複を作らない）。
 
     戻り値: (proposals, validation_warnings, skipped_warnings)
     """
@@ -312,85 +332,58 @@ def _propose_locus_tag_prefix_sync(record, entry_id, valid_samds, bs_data, ann_p
     if not emit_additions and len(bs_prefixes) == 1:
         bs_prefix = bs_prefixes.pop()
         source_samd = bs_prefix_samd_map[bs_prefix]
-        wrong_prefixes = set()
+        tag_features = _locus_tag_features(record)
 
-        if hasattr(record, 'features_by_locus_tag') and record.features_by_locus_tag:
-            for tag_str, features in record.features_by_locus_tag.items():
-                ann_prefix = tag_str.split("_", 1)[0] if "_" in tag_str else tag_str
-                if ann_prefix and ann_prefix != bs_prefix:
-                    wrong_prefixes.add(ann_prefix)
+        # 書き換え先を先に全部決める: {old_tag: (new_tag, 種別)}。種別は不一致の prefix か None（`_` を補う）
+        renames = {}
+        for tag_str, features in tag_features.items():
+            ann_prefix, ident = split_locus_tag(tag_str)
+            if ann_prefix is None:
+                new_tag = add_locus_tag_separator(tag_str, bs_prefix)
+                if new_tag:
+                    renames[tag_str] = (new_tag, None)
+                continue
+            if ann_prefix and ann_prefix != bs_prefix:
+                renames[tag_str] = (f"{bs_prefix}_{ident}", ann_prefix)
+                for feature in features:
+                    msg = f"The 'locus_tag' prefix does not match the BioSample locus_tag_prefix. (ann: '{ann_prefix}', BioSample: '{bs_prefix}')"
+                    validation_warnings.append({
+                        "file": ann_path, "entry_id": entry_id, "rule": "ANN1130",
+                        "target": "locus_tag_prefix", "level": "warning", "message": msg,
+                        "feature_type": feature.type, "qualifier": "locus_tag",
+                        "line_number": getattr(feature, 'line_number', None),
+                        "location": getattr(feature, 'original_location', "")
+                    })
 
-                    for feature in features:
-                        msg = f"The 'locus_tag' prefix does not match the BioSample locus_tag_prefix. (ann: '{ann_prefix}', BioSample: '{bs_prefix}')"
-                        validation_warnings.append({
-                            "file": ann_path,
-                            "entry_id": entry_id,
-                            "rule": "ANN1130",
-                            "target": "locus_tag_prefix",
-                            "level": "warning",
-                            "message": msg,
-                            "feature_type": feature.type,
-                            "qualifier": "locus_tag",
-                            "line_number": getattr(feature, 'line_number', None),
-                            "location": getattr(feature, 'original_location', "")
-                        })
-        else:
-            for feature in record.features:
-                if "locus_tag" in feature.qualifiers:
-                    ann_locus_tag = feature.qualifiers["locus_tag"][0]
-                    ann_prefix = ann_locus_tag.split("_", 1)[0] if "_" in ann_locus_tag else ann_locus_tag
-                    if ann_prefix and ann_prefix != bs_prefix:
-                        wrong_prefixes.add(ann_prefix)
-                        msg = f"The 'locus_tag' prefix does not match the BioSample locus_tag_prefix. (ann: '{ann_prefix}', BioSample: '{bs_prefix}')"
-                        validation_warnings.append({
-                            "file": ann_path, "entry_id": entry_id, "rule": "ANN1130",
-                            "target": "locus_tag_prefix", "level": "warning", "message": msg,
-                            "feature_type": feature.type, "qualifier": "locus_tag",
-                            "line_number": getattr(feature, 'line_number', None),
-                            "location": getattr(feature, 'original_location', "")
-                        })
+        # 重複を作る書き換えは捨てる（既存の locus_tag と同じ・書き換え先どうしが同じ）
+        new_counts = {}
+        for new_tag, _ in renames.values():
+            new_counts[new_tag] = new_counts.get(new_tag, 0) + 1
+        renames = {old: v for old, v in renames.items()
+                   if v[0] not in tag_features and new_counts[v[0]] == 1}
 
-        for wp in wrong_prefixes:
+        # 提案は prefix ごと（`_` を補うものは 1 つ）にまとめる
+        groups = {}
+        for old_tag, (new_tag, wp) in renames.items():
+            groups.setdefault(wp, []).append((old_tag, new_tag))
+        for wp, pairs in groups.items():
             positions = []
             updates = []
-
-            if hasattr(record, 'features_by_locus_tag'):
-                for tag_str, features in record.features_by_locus_tag.items():
-                    curr_prefix = tag_str.split("_", 1)[0] if "_" in tag_str else tag_str
-                    if curr_prefix == wp:
-                        for f in features:
-                            positions.append({"entry": entry_id, "feature_id": getattr(f, 'line_number', id(f))})
-
-                            if "_" in tag_str:
-                                _, suffix = tag_str.split("_", 1)
-                                new_tag = f"{bs_prefix}_{suffix}"
-                            else:
-                                new_tag = bs_prefix
-
-                            updates.append(update_qualifier_action(entry_id, f.type, "locus_tag", tag_str, new_tag, feature_id=getattr(f, 'line_number', id(f))))
+            for old_tag, new_tag in pairs:
+                for f in tag_features[old_tag]:
+                    fid = getattr(f, 'line_number', id(f))
+                    positions.append({"entry": entry_id, "feature_id": fid})
+                    updates.append(update_qualifier_action(entry_id, f.type, "locus_tag", old_tag, new_tag, feature_id=fid))
+            if wp is None:
+                # `_` を補う: 表示は「prefix＋ID → prefix_ID」
+                old_value, new_value = f"{bs_prefix}<ID>", f"{bs_prefix}_<ID>"
             else:
-                for f in record.features:
-                    if "locus_tag" in f.qualifiers:
-                        tags = f.qualifiers["locus_tag"]
-                        old_tag = tags[0] if tags else ""
-                        curr_prefix = old_tag.split("_", 1)[0] if "_" in old_tag else old_tag
-
-                        if curr_prefix == wp:
-                            positions.append({"entry": entry_id, "feature_id": getattr(f, 'line_number', id(f))})
-
-                            if "_" in old_tag:
-                                _, suffix = old_tag.split("_", 1)
-                                new_tag = f"{bs_prefix}_{suffix}"
-                            else:
-                                new_tag = bs_prefix
-
-                            updates.append(update_qualifier_action(entry_id, f.type, "locus_tag", old_tag, new_tag, feature_id=getattr(f, 'line_number', id(f))))
-
+                old_value, new_value = wp, bs_prefix
             prop = build_proposal(
                 ann_path=ann_path, entry=entry_id, feature_type="",
                 qualifier="locus_tag", target="locus_tag_prefix", target_level="qualifier",
                 positions=positions,
-                old_value=wp, new_value=bs_prefix, rule="ANN1130",
+                old_value=old_value, new_value=new_value, rule="ANN1130",
                 updates=updates, source_db=source_samd
             )
             prop["bs_attr"] = "locus_tag_prefix"
@@ -403,20 +396,13 @@ def _propose_locus_tag_prefix_sync(record, entry_id, valid_samds, bs_data, ann_p
         })
 
     elif emit_additions and not bs_prefixes:
-        # BioSample に locus_tag_prefix が無く ann に locus_tag がある → prefix を追加候補に
+        # BioSample に locus_tag_prefix が無く ann に locus_tag がある → prefix を追加候補に。
+        # `_` の無い tag からは prefix を取らない（tag 全体を prefix として BioSample に足してしまうため）
         ann_prefix = None
-        if hasattr(record, 'features_by_locus_tag') and record.features_by_locus_tag:
-            for tag_str in record.features_by_locus_tag:
-                ann_prefix = tag_str.split("_", 1)[0] if "_" in tag_str else tag_str
-                if ann_prefix:
-                    break
-        else:
-            for feature in record.features:
-                if "locus_tag" in feature.qualifiers and feature.qualifiers["locus_tag"]:
-                    t = feature.qualifiers["locus_tag"][0]
-                    ann_prefix = t.split("_", 1)[0] if "_" in t else t
-                    if ann_prefix:
-                        break
+        for tag_str in _locus_tag_features(record):
+            ann_prefix = locus_tag_prefix(tag_str)
+            if ann_prefix:
+                break
         if ann_prefix:
             for s in valid_samds:
                 p = build_proposal(
