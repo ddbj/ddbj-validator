@@ -26,7 +26,7 @@ COMMON	DBLINK		project	PRJDB36006
 			Assembly Method	Hybracter v. 0.11.0
 			Genome Coverage	117x
 			Sequencing Technology	Illumina MiSeq; Nanopore MinION
-chromosome	source	1..4924793	organism	Escherichia coli
+chromosome	source	1..4000	organism	Escherichia coli
 			strain	JNE25-001
 			mol_type	genomic DNA
 			ff_definition	@@[organism]@@ @@[strain]@@ DNA, complete genome
