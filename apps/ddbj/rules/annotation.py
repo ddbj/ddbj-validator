@@ -9,6 +9,7 @@ from apps.ddbj.autofix.format import _VALID_METHOD_PATTERN, _FIX_METHOD_PATTERN
 from collections import defaultdict
 from apps.ddbj.utils.location import get_introns_from_join, crosses_origin, is_origin_junction
 from apps.ddbj.utils.features import is_pseudogene
+from apps.ddbj.utils.locus_tag import locus_tag_prefix, split_locus_tag
 from common.jst import today as jst_today
 from common.db_taxonomy import get_expected_transl_table, tax_rank_invalid
 from common.geo import GeoChecker
@@ -2630,8 +2631,11 @@ class ANN2510(BaseRule):
             if entry_id == "COMMON": continue
             for feature in self.get_features(record):
                 for tag in feature.qualifiers.get("locus_tag", []):
-                    prefix = tag.split('_')[0] if '_' in tag else tag
-                    prefixes.add(prefix)
+                    # `_` の無い tag は prefix の切れ目が分からないので数えない（ANN2540 が error にする）。
+                    # tag 全体を prefix にすると、tag の数だけ別の prefix が並んでいた（2026-12-03）
+                    prefix = locus_tag_prefix(tag)
+                    if prefix is not None:
+                        prefixes.add(prefix)
                     
         if len(prefixes) > 1:
             msg = f"{self.description}: {', '.join(prefixes)}"
@@ -2733,9 +2737,7 @@ class ANN2540(BaseRule):
             for tag in feature.qualifiers.get("locus_tag", []):
                 tag_str = str(tag)
 
-                parts = tag_str.split('_', 1)
-                prefix = parts[0]
-                suffix = parts[1] if len(parts) > 1 else ""
+                prefix, suffix = split_locus_tag(tag_str)
 
                 errors = []
 
@@ -2745,16 +2747,22 @@ class ANN2540(BaseRule):
                 # accession-like（<2 letters><6 digits>）のチェックは廃止。
                 # locus_tag prefix 本来のフォーマットのみを検証する（acc に似ているかは見ない）。
 
-                is_valid_prefix = (
-                    3 <= len(prefix) <= 12 and
-                    prefix.isalnum() and
-                    prefix[0].isalpha()
-                )
-                if not is_valid_prefix:
-                    errors.append(f"Prefix must be 3-12 alphanumeric characters starting with a letter. (Prefix: '{prefix}')")
+                if prefix is None:
+                    # `_` が無い。以前は tag 全体を prefix とみなし、12 文字を超えるときだけ
+                    # prefix の長さの error になっていた（短い tag は素通り。2026-12-03）。
+                    # `_` を補う autofix は BioSample の prefix が分かるとき ANN1130 が出す
+                    errors.append(f"The locus_tag must be in the form PREFIX_ID. '_' is missing. (Found: '{tag_str}')")
+                else:
+                    is_valid_prefix = (
+                        3 <= len(prefix) <= 12 and
+                        prefix.isalnum() and
+                        prefix[0].isalpha()
+                    )
+                    if not is_valid_prefix:
+                        errors.append(f"Prefix must be 3-12 alphanumeric characters starting with a letter. (Prefix: '{prefix}')")
 
                 # 最初の _ 以降（suffix）は英数字（大文字小文字可）のみ。2つ目以降の _ 等が含まれるとエラー。
-                if suffix and not suffix.isalnum():
+                if prefix is not None and suffix and not suffix.isalnum():
                     errors.append(f"The tag part after the prefix must be alphanumeric. (Found: '{tag_str}')")
 
                 for err_reason in errors:
