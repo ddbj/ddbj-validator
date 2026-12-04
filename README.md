@@ -260,15 +260,20 @@ docstring にまとめてあります。要点:
   COMMON に、entry のものはその entry の下に書きます。`common_source` は entry の主たる source に
   重ねて書きます（COMMON のテンプレートにはしません）。
 - **`DATATYPE` は Record に無いので、`sequences.keywords`（無ければ `provenance.submission_category`）
-  から決めます。** `WGS` / `TLS` / `TPA…` / `MGA`。TSA は `DIVISION` です。
+  から決めます。** `WGS` / `TLS` / `TPA…` / `MGA`。TSA は `DIVISION` です（entry が別の division を
+  言わない限り）。`DIVISION` は COMMON に 1 つなので、entry の division は全部が同じときだけ書きます。
 - **`.ann` に書けないものは検証されません。** taxonomy_id、accession、GFF 由来の項目などです。
   書くと意味が変わるものは、書かずに reader の結果として報告します: `sequence_id` がどの entry も
-  指さない feature（`RCD0010`）、sequence の無い entry（`RCD0020`）、contig の entry（`RCD0030`）、
-  record と entry の両方にある keywords / structured_comments の entry 側（`RCD0040`）。
-- `.ann` の約束に収まらない値（非 ASCII、`"`、1 万字を超える値など）は直さずに書くので、
-  `.ann` のときと同じルールが指摘します。
-- autofix はしません（`fixed/`・`aa/` を作りません）。Record は書き換えません。
-- entry が object でない、alias が無い・重複する Record は、検証を始めずに断ります。
+  指さない・type の無い feature（`RCD0010`）、sequence の無い・書くものの無い entry（`RCD0020`）、
+  contig の entry（`RCD0030`）、record と entry の両方にある keywords / structured_comments の
+  entry 側（`RCD0040`）、そのほか（`RCD0050`: entry ごとに違う division、どの entry も指さない
+  relation、形の違う qualifier）。
+- `.ann` の約束に収まらない値（非 ASCII、値の中の `"`、1 万字を超える値など）は直さずに書くので、
+  `.ann` のときと同じルールが指摘します。行や列を割る文字（改行・タブ）だけは空白にします。
+- autofix はしません（`fixed/`・`aa/` を作りません）。Record は書き換えません。前処理が `.ann` に
+  対してする掃除（前後の空白や `"`、連続する空白）は Record には及ばないので、auto-cleanup ではなく
+  warning として出します。
+- entry が object でない、alias が文字列でない・空・重複する Record は、検証を始めずに断ります。
   スキーマ検証（`ddbj-record`）はまだ通していません。
 - Record を丸ごとメモリに読みます。大きなセットには向きません。
 - Web API（`ddbj_record`）は BioProject / BioSample / DRA だけで、Trad の Record はまだ受けません。

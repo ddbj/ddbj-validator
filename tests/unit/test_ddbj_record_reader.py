@@ -210,6 +210,7 @@ def test_no_value_breaks_a_line(tmp_path):
     assert "\tCOMMENT\t\tline\tpage one page two" in lines and "\t\t\tline\tlast line" in lines
     assert "\t\t\tnote\ta b c" in lines
     assert "\tREFERENCE\t" in lines, "書くもののない feature も 3 列"
+    assert [(f["rule"], f["record_path"]) for f in record_map["findings"]] == [("RCD0050", "/features/0/qualifiers/pseudo")]
 
 
 def test_what_is_not_a_record_s_shape_is_refused_with_where(tmp_path):
@@ -219,6 +220,8 @@ def test_what_is_not_a_record_s_shape_is_refused_with_where(tmp_path):
         (lambda e: e[1].update(alias=None), "/sequences/entries/1/alias"),
         (lambda e: e[1].update(alias=["x"]), "/sequences/entries/1/alias"),
         (lambda e: e[1].update(alias="contig1"), "/sequences/entries/1/alias"),
+        (lambda e: e[1].update(alias=' contig1"'), "/sequences/entries/1/alias"),
+        (lambda e: e[1].update(alias=" "), "/sequences/entries/1/alias"),
     ):
         record = _record()
         change(record["sequences"]["entries"])
@@ -240,7 +243,8 @@ def test_wrong_types_elsewhere_do_not_stop_the_writing(tmp_path):
     lines, _, record_map = _write(tmp_path, record)
 
     assert len(lines) == len(record_map["rows"])
-    assert [f["record_path"] for f in record_map["findings"]] == ["/features/2", "/features/3", "/sequences/entries/0/keywords"]
+    assert sorted(f["record_path"] for f in record_map["findings"]) == [
+        "/features/2", "/features/3", "/features/4", "/sequences/entries/0/keywords"]
 
 
 def test_what_cannot_be_written_is_reported_and_not_dropped_unsaid(tmp_path):
@@ -255,7 +259,7 @@ def test_what_cannot_be_written_is_reported_and_not_dropped_unsaid(tmp_path):
     lines, fasta, record_map = _write(tmp_path, record)
 
     assert sorted((f["rule"], f["level"], f["entry"], f["record_path"]) for f in record_map["findings"]) == [
-        ("RCD0010", "error", "ALL", "/features/2"),
+        ("RCD0010", "error", "UNKNOWN", "/features/2"),
         ("RCD0020", "error", "contig3", "/sequences/entries/3/sequence"),
         ("RCD0030", "warning", "scaffold1", "/sequences/entries/2"),
         ("RCD0040", "warning", "contig1", "/sequences/entries/0/keywords"),
@@ -265,6 +269,58 @@ def test_what_cannot_be_written_is_reported_and_not_dropped_unsaid(tmp_path):
     assert fasta.count(">") == 2
     assert sum("KEYWORD" in line for line in lines) == 1 and sum("ST_COMMENT" in line for line in lines) == 1
     assert record_reader.annotate([], record_map) == record_map["findings"]
+
+
+def test_what_would_be_read_as_something_else_is_not_written(tmp_path):
+    record = _record()
+    record["features"].append({"sequence_id": "contig1", "location": "1..9", "qualifiers": {"note": [{"value": "x"}]}})
+    record["features"][1]["qualifiers"]["note"] = ["plain"]
+    record["sequences"]["entries"][0]["division"] = "PLN"
+    record["sequences"]["entries"][0]["source_features"].append("junk")
+    record["sequences"]["entries"].append({"alias": " bare ", "sequence": "ac\ngt"})
+    record["relations"].append({"source": {"type": "entry", "alias": "nope"}, "target": {"db": "biosample", "id": "SAMD1"}})
+    record["relations"].append({"source": {"type": "sample", "alias": "nope"}, "target": {"db": "bioproject", "id": "PRJDB1"}})
+    lines, fasta, record_map = _write(tmp_path, record)
+
+    assert sorted((f["rule"], f["entry"], f["record_path"]) for f in record_map["findings"]) == [
+        ("RCD0010", "contig1", "/features/2"),
+        ("RCD0020", "bare", "/sequences/entries/2"),
+        ("RCD0050", "ALL", "/relations/3/source"),
+        ("RCD0050", "ALL", "/sequences/entries"),
+        ("RCD0050", "contig1", "/features/1/qualifiers/note/0"),
+        ("RCD0050", "contig1", "/sequences/entries/0/source_features/1"),
+    ]
+    assert not any(line.startswith("\t\t1..9") or "DIVISION" in line or "plain" in line for line in lines)
+    assert fasta.count(">") == 2 and list(record_map["entries"]) == ["contig1", "contig2"]
+
+
+def test_a_transcriptome_is_a_division_though_an_entry_says_none(tmp_path):
+    record = _record()
+    record["sequences"]["keywords"] = ["TSA"]
+    record["sequences"]["entries"][0]["division"] = "TSA"
+    del record["sequences"]["entries"][1]["division"]
+    lines, _, record_map = _write(tmp_path, record)
+
+    assert "\tDIVISION\t\tdivision\tTSA" in lines and not record_map["findings"]
+
+
+def test_a_wrapped_sequence_is_one_and_an_alias_is_known_as_the_results_name_it(tmp_path):
+    record = _record()
+    record["sequences"]["entries"][1].update(alias=" contig2 ", sequence="tttt\naaaacc\n")
+    record["features"][0]["sequence_id"] = " contig2 "
+    _, fasta, record_map = _write(tmp_path, record)
+
+    assert fasta.endswith("> contig2 \nttttaaaacc\n//\n")
+    assert record_reader.annotate([{"rule": "SEQ0090", "entry": "contig2"}], record_map)[0]["record_path"] == "/sequences/entries/1"
+
+
+def test_what_the_preprocessor_tidied_is_not_tidied_in_the_record(tmp_path):
+    _, _, record_map = _write(tmp_path)
+    results = record_reader.annotate([{"rule": "ANN0180", "level": "info", "is_cleanup": True, "message": "removed.", "entry": "ALL"}],
+                                     record_map)
+
+    assert results[0]["level"] == "warning" and "is_cleanup" not in results[0]
+    assert "not changed" in results[0]["message"]
 
 
 def test_a_relation_names_its_entry_once_by_alias_or_accession(tmp_path):
