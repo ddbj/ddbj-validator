@@ -2,7 +2,7 @@
 
 ddbj の検証は、前処理・パース・ルール・autofix・レポートのすべてが .ann と FASTA の
 ファイルを前提にしている。Record はそこへ入る手前で同じ内容の .ann / FASTA にして、
-あとは何も変えずに通す。書き出した行が Record のどこだったかを控えておき（`paths`）、
+あとは何も変えずに通す。書き出した行が Record のどこだったかを控えておき（`write` の返す地図）、
 結果には行番号と並べて Record の JSON Pointer（`record_path`）を載せる。
 
 書き出すのは検証のための一時ファイルで、人が編集して登録に使うものではない。
@@ -35,13 +35,19 @@ Record → .ann の対応（record-level は COMMON、entry-level はその entr
 
 .ann にすると意味の変わるものは書かずに、reader の結果（RCD…）として報告する:
 
-    RCD0010 error    features[] の sequence_id がどの entry の alias でもない（その feature は検証されない）
-    RCD0020 error    entry に sequence が無い（その entry は検証されない）
+    RCD0010 error    features[] の sequence_id がどの entry の alias でもない、または type が無い
+                     （その feature は検証されない）
+    RCD0020 error    entry に sequence が無い、または書くものが何も無い（その entry は検証されない）
     RCD0030 warning  contig の entry（CON）は .ann に書けない（その entry は検証されない）
     RCD0040 warning  record と entry の両方に keywords / structured_comments がある。.ann は
                      どちらか片方にしか書けない（ANN0610）ので、entry の側は検証されない
+    RCD0050 warning  そのほか、書けずに検証されないもの: entry ごとに違う division（DIVISION は COMMON に
+                     1 つ）、どの entry も指さない relation、形の違う qualifier や source_features の要素
 
-形が Record でないもの（entry が object でない、alias が無い・重複する）は検証を始めずに断る（RecordError）。
+autofix はしない。前処理が .ann に対してする掃除（前後の空白や `"` を落とす、など）は Record には
+及ばないので、その結果は warning に上げ、Record は変わっていないと添える。
+
+形が Record でないもの（entry が object でない、alias が文字列でない・空・重複する）は検証を始めずに断る（RecordError）。
 """
 import json
 import re
@@ -72,6 +78,9 @@ _SET_KINDS = ("WGS", "TSA", "TLS")
 # .ann の 1 行を割ってしまう文字（前処理は str.splitlines で行に分ける）と、列を割るタブ
 _BREAKS = re.compile("[\t\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]+")
 _LINE_IN_MESSAGE = re.compile(r"\(Line (\d+)\)|^Line (\d+):")
+# 前処理が各列の前後から落とす文字（apps/ddbj/preprocessor.py の STRIP_CHARS）。結果の entry 名はこれを落としたもの
+_STRIPPED = ' \t\r\n"\u3000'
+_UNKNOWN = "UNKNOWN"
 
 
 class RecordError(ValueError):
@@ -138,6 +147,11 @@ class _Writer:
         self.rows.append([len(self.features) - 1, _cell(name) if name else None, path])
 
 
+def _name(alias):
+    """結果に載る entry 名（.ann に書かれ、前処理を通ったあとの alias）。"""
+    return _cell(alias).strip(_STRIPPED)
+
+
 def _cell(value):
     """.ann の 1 列。行や列を割る文字は空白 1 つにする（それ以外は直さない）。"""
     return _BREAKS.sub(" ", "" if value is None else str(value))
@@ -179,12 +193,12 @@ def _check_shape(entries):
         here = _ptr("sequences", "entries", i)
         if not isinstance(entry, dict):
             problems.append(f"{here}: entry が object ではありません")
-        elif not _str(entry.get("alias")):
-            problems.append(f"{here}/alias: alias がありません")
-        elif entry["alias"] in seen:
-            problems.append(f"{here}/alias: {seen[entry['alias']]}/alias と同じです（{entry['alias']!r}）")
+        elif not _str(entry.get("alias")) or not _name(entry["alias"]):
+            problems.append(f"{here}/alias: alias が空でない文字列ではありません")
+        elif _name(entry["alias"]) in seen:
+            problems.append(f"{here}/alias: {seen[_name(entry['alias'])]}/alias と同じです（{entry['alias']!r}）")
         else:
-            seen[entry["alias"]] = here
+            seen[_name(entry["alias"])] = here
     if problems:
         more = f"\n  ほか {len(problems) - 20} 件" if len(problems) > 20 else ""
         raise RecordError("DDBJ Record の sequences.entries を読めません:\n  " + "\n  ".join(problems[:20]) + more)
@@ -206,41 +220,52 @@ def write(record, out_dir, stem):
     _check_shape(entries)
 
     w = _Writer(ann_path.name)
-    written = []  # (index, entry): .ann と FASTA に書く entry
-    for i, entry in enumerate(entries):
-        here = _ptr("sequences", "entries", i)
-        if _str(entry.get("sequence")):
-            written.append((i, entry))
-        elif entry.get("contig"):
-            w.finding("RCD0030", "warning", "An entry put together from others (contig) cannot be validated "
-                      "from a DDBJ Record yet. The entry was not checked.", entry["alias"], here)
-        else:
-            w.finding("RCD0020", "error", "The entry has no sequence. The entry was not checked.",
-                      entry["alias"], f"{here}/sequence")
-
     aliases = {entry["alias"] for entry in entries}
     features = {}
     for i, feature in enumerate(_list(record.get("features"))):
         sequence_id = _dict(feature).get("sequence_id")
-        if isinstance(sequence_id, str) and sequence_id in aliases:
-            features.setdefault(sequence_id, []).append((i, feature))
-        else:
+        if not isinstance(sequence_id, str) or sequence_id not in aliases:
             w.finding("RCD0010", "error", f"The sequence_id of the feature is the alias of no entry. (Found: {sequence_id!r}) "
-                      "The feature was not checked.", "ALL", _ptr("features", i))
+                      "The feature was not checked.", _UNKNOWN, _ptr("features", i))
+        elif not _str(feature.get("type")):
+            w.finding("RCD0010", "error", "The feature has no type. The feature was not checked.",
+                      _name(sequence_id), _ptr("features", i))
+        else:
+            features.setdefault(sequence_id, []).append((i, feature))
 
-    _common(w, record, sequences, [e for _, e in written])
-    links = _entry_links(record, entries)
-    all_circular = _all_circular([e for _, e in written])
-    for i, entry in written:
+    candidates = []  # (index, entry): sequence のある entry
+    for i, entry in enumerate(entries):
+        here = _ptr("sequences", "entries", i)
+        left = len(features.get(entry["alias"], []))
+        also = f" Nor were its {left} features." if left else ""
+        if _str(entry.get("sequence")):
+            candidates.append((i, entry))
+        elif entry.get("contig"):
+            w.finding("RCD0030", "warning", "An entry put together from others (contig) cannot be validated "
+                      f"from a DDBJ Record yet. The entry was not checked.{also}", _name(entry["alias"]), here)
+        else:
+            w.finding("RCD0020", "error", f"The entry has no sequence. The entry was not checked.{also}",
+                      _name(entry["alias"]), f"{here}/sequence")
+
+    _common(w, record, sequences, candidates)
+    links = _entry_links(w, record, entries)
+    all_circular = _all_circular([e for _, e in candidates])
+    written = []  # .ann に 1 行でも書いた entry。FASTA の entry はこれと同じ並びでなければならない（AXS0060）
+    for i, entry in candidates:
+        before = len(w.lines)
         _entry(w, record, sequences, entry, i, features.get(entry["alias"], []), links.get(i, []), all_circular)
-    w.close()
+        if len(w.lines) > before:
+            written.append((i, entry))
+        else:
+            w.finding("RCD0020", "error", "The entry has no source feature, feature or anything else to check. "
+                      "The entry was not checked.", _name(entry["alias"]), _ptr("sequences", "entries", i))
 
     with open(ann_path, "w", encoding="utf-8", errors="replace") as f:
         f.writelines(line + "\n" for line in w.lines)
     with open(fasta_path, "w", encoding="utf-8", errors="replace") as f:
         for _, entry in written:
-            f.write(f">{_cell(entry['alias'])}\n{_cell(entry['sequence'])}\n//\n")
-    record_map = w.map({entry["alias"]: i for i, entry in written})
+            f.write(f">{_cell(entry['alias'])}\n{''.join(entry['sequence'].split())}\n//\n")
+    record_map = w.map({_name(entry["alias"]): i for i, entry in written})
     map_path(ann_path).write_text(json.dumps(record_map, ensure_ascii=True), encoding="utf-8")
     return ann_path, fasta_path, record_map
 
@@ -264,9 +289,16 @@ def annotate(results, record_map):
     行のうち同じ名前の最初の qualifier があればその値を、無ければ feature を指す。行番号の無い結果は
     メッセージの行（前処理の結果は `(Line N)` と書く）、それも無ければ entry を指す。配列の結果
     （行番号は FASTA のもの）は entry を指す。
+
+    前処理の掃除（is_cleanup）は書き出した .ann にしか及ばない。Record では直っていないので、
+    warning として数える。
     """
     features, rows, entries = record_map["features"], record_map["rows"], record_map["entries"]
     for res in results:
+        if res.get("is_cleanup"):
+            del res["is_cleanup"]
+            res["level"] = "warning"
+            res["message"] = f"{res.get('message', '')} (Only in the copy that was validated: the DDBJ Record was not changed.)"
         path = None
         line = res.get("line_number")
         by_message = False
@@ -305,7 +337,9 @@ def _rows_of(rows, start, feature):
 # --------------------------------------------------------------------------
 # COMMON
 # --------------------------------------------------------------------------
-def _common(w, record, sequences, entries):
+def _common(w, record, sequences, candidates):
+    entries = [e for _, e in candidates]
+    first = candidates[0][0] if candidates else 0
     submission = _dict(record.get("submission"))
     w.entry(COMMON)
 
@@ -336,19 +370,20 @@ def _common(w, record, sequences, entries):
         for i, keyword in enumerate(keywords):
             w.qualifier("keyword", keyword, _ptr("sequences", "keywords", i))
 
-    # DIVISION は COMMON にしか書けない。全 entry で同じときだけ書く。どの entry も言わない TSA は、
+    # DIVISION は COMMON にしか書けない。全 entry で同じときだけ書く。TSA は、言わない entry があっても
     # keywords / category から TSA（ルールは TSA かどうかを DIVISION で見る）
     divisions = {e.get("division") if isinstance(e.get("division"), str) else None for e in entries}
     if len(divisions) == 1 and None not in divisions:
-        first = next(i for i, e in enumerate(_list(sequences.get("entries"))) if e in entries)
         w.feature("DIVISION", "", _ptr("sequences", "entries", first, "division"))
         w.qualifier("division", divisions.pop(), _ptr("sequences", "entries", first, "division"))
-    elif divisions == {None} and _kind(names, category) == "TSA":
+    elif divisions <= {None, "TSA"} and _kind(names, category) == "TSA":
         w.feature("DIVISION", "", said)
         w.qualifier("division", "TSA", said)
+    elif len(divisions - {None}) > 1:
+        w.finding("RCD0050", "warning", "The entries are of more than one division "
+                  f"({', '.join(sorted(divisions - {None}))}). The division was not checked.", "ALL", _ptr("sequences", "entries"))
 
     if _all_circular(entries):
-        first = next(i for i, e in enumerate(_list(sequences.get("entries"))) if e in entries)
         w.feature("TOPOLOGY", "", _ptr("sequences", "entries", first, "topology"))
         w.qualifier("circular", None, _ptr("sequences", "entries", first, "topology"))
 
@@ -389,8 +424,8 @@ def _datatype(keywords, category):
 # --------------------------------------------------------------------------
 def _entry(w, record, sequences, entry, index, features, links, all_circular):
     base = ("sequences", "entries", index)
-    alias = entry["alias"]
-    w.entry(alias)
+    alias = _name(entry["alias"])
+    w.entry(entry["alias"])
 
     if entry.get("submitters"):
         _submitter(w, _list(entry.get("submitters")), _ptr(*base, "submitters"))
@@ -421,11 +456,15 @@ def _entry(w, record, sequences, entry, index, features, links, all_circular):
     _dblink(w, links)
 
     sources = [(i, s) for i, s in enumerate(_list(entry.get("source_features"))) if isinstance(s, dict)]
+    for i, feature in enumerate(_list(entry.get("source_features"))):
+        if not isinstance(feature, dict):
+            w.finding("RCD0050", "warning", "The source feature is not an object. It was not checked.",
+                      alias, _ptr(*base, "source_features", i))
     main = _main_source([s for _, s in sources])
     common = _dict(sequences.get("common_source"))
     for i, feature in sources:
         _source(w, feature, common if feature is main else {}, _ptr(*base, "source_features", i),
-                _ptr("sequences", "common_source"))
+                _ptr("sequences", "common_source"), alias)
 
     for i, feature in features:
         w.feature(feature.get("type"), feature.get("location"), _ptr("features", i))
@@ -434,7 +473,7 @@ def _entry(w, record, sequences, entry, index, features, links, all_circular):
             prefix = _locus_tag_prefix(record)
             if prefix:
                 w.qualifier("locus_tag", f"{prefix}_{feature['locus_tag_id']}", _ptr("features", i, "locus_tag_id"))
-        _qualifiers(w, qualifiers, _ptr("features", i, "qualifiers"))
+        _qualifiers(w, qualifiers, _ptr("features", i, "qualifiers"), alias)
     w.close()
 
 
@@ -446,7 +485,7 @@ def _main_source(sources):
     return sources[0] if sources else None
 
 
-def _source(w, feature, common, path, common_path):
+def _source(w, feature, common, path, common_path, alias):
     own = _dict(feature.get("source"))
     w.feature("source", feature.get("location"), path)
 
@@ -467,22 +506,31 @@ def _source(w, feature, common, path, common_path):
     own_q = _dict(own.get("qualifiers"))
     for name, values in _dict(common.get("qualifiers")).items():
         if name not in own_q:
-            _qualifier_values(w, name, values, f"{common_path}/qualifiers{_ptr(name)}")
-    _qualifiers(w, own_q, f"{path}/source/qualifiers")
+            _qualifier_values(w, name, values, f"{common_path}/qualifiers{_ptr(name)}", alias)
+    _qualifiers(w, own_q, f"{path}/source/qualifiers", alias)
 
     definition = _list(feature.get("definition"))
     if definition:
         w.qualifier("ff_definition", definition[0], f"{path}/definition/0")
 
 
-def _qualifiers(w, qualifiers, path):
+def _qualifiers(w, qualifiers, path, alias):
     for name, values in qualifiers.items():
-        _qualifier_values(w, name, values, path + _ptr(name))
+        _qualifier_values(w, name, values, path + _ptr(name), alias)
 
 
-def _qualifier_values(w, name, values, path):
-    for i, q in enumerate(_list(values)):
-        w.qualifier(name, _dict(q).get("value"), f"{path}/{i}")
+def _qualifier_values(w, name, values, path, alias):
+    """qualifier の値は object の list（値なしは {}）。そうでないものは書かずに報告する。"""
+    if not isinstance(values, list):
+        w.finding("RCD0050", "warning", f"The values of the qualifier '{_cell(name)}' are not a list. They were not checked.",
+                  alias, path)
+        return
+    for i, q in enumerate(values):
+        if isinstance(q, dict):
+            w.qualifier(name, q.get("value"), f"{path}/{i}")
+        else:
+            w.finding("RCD0050", "warning", f"The value of the qualifier '{_cell(name)}' is not an object. It was not checked.",
+                      alias, f"{path}/{i}")
 
 
 def _locus_tag_prefix(record):
@@ -581,8 +629,11 @@ def _st_comment(w, block, path):
         w.qualifier(name, fields[name], f"{path}/fields{_ptr(name)}")
 
 
-def _entry_links(record, entries):
-    """entry を source にする relation を、その entry の番号ごとに。alias か accession で名指す（1 つの relation は 1 回）。"""
+def _entry_links(w, record, entries):
+    """entry を source にする relation を、その entry の番号ごとに。alias か accession で名指す（1 つの relation は 1 回）。
+
+    DBLINK に書く相手（bioproject / biosample / sra）なのにどの entry も指さないものは報告する。
+    """
     by_name = {}
     for i, entry in enumerate(entries):
         for key in ("alias", "accession"):
@@ -597,6 +648,9 @@ def _entry_links(record, entries):
                    if _str(source.get(key)) and (key, source[key]) in by_name), None)
         if at is not None:
             links.setdefault(at, []).append((i, relation))
+        elif isinstance(_dict(relation.get("target")).get("db"), str) and relation["target"]["db"] in _LINKS:
+            w.finding("RCD0050", "warning", "The relation names an entry that is not in the record. It was not checked.",
+                      "ALL", _ptr("relations", i, "source"))
     return links
 
 
