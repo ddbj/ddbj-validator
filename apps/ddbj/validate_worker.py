@@ -294,6 +294,12 @@ def _write_worker_jsonl(ann_path, tmp_dir_str, is_web_mode, file_results, file_p
         if web_skip:
             file_results = [r for r in file_results if r.get("rule") not in web_skip]
 
+    # DDBJ Record から書き出した .ann なら、結果の行が Record のどこかを添える
+    from apps.ddbj import record_reader
+    record_paths = record_reader.read_map(ann_path)
+    if record_paths:
+        record_reader.annotate(file_results, record_paths)
+
     tmp_jsonl_path = Path(tmp_dir_str) / f"{Path(ann_path).name}.jsonl"
 
     with open(tmp_jsonl_path, "wb") as f_jsonl:

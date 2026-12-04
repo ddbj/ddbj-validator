@@ -32,6 +32,7 @@ def _build_parser():
     
     # 位置引数（ターゲット）を追加。0個以上の引数を受け付ける
     parser.add_argument("targets", nargs="*", help="Target directories or files (default: current directory)")
+    parser.add_argument("-r", "--record", help="DDBJ Record (v3 JSON) of Trad entries, in place of an ANN/FASTA pair")
     
     # 既存のフラグも後方互換性のために残す
     parser.add_argument("-d", "--dir", action="append", help="Target directory (deprecated, use positional arguments)")
@@ -142,9 +143,31 @@ def _resolve_modes(args):
     return skip_db, skip_ncbi, skip_auth, jobs
 
 
+def _record_targets(args):
+    """-r の Record を .ann と FASTA に書き出し、その .ann を対象にする（apps/ddbj/record_reader.py）。
+
+    書き出し先は出力先（-o、無ければ Record のあるディレクトリ）の record/。レポートは出力先に出る。
+    """
+    from apps.ddbj import record_reader
+
+    if args.targets or args.dir or args.ann or args.seq:
+        print("[ERROR] -r/--record cannot be combined with ANN/FASTA targets.", file=sys.stderr)
+        sys.exit(1)
+    path = Path(args.record)
+    try:
+        record = record_reader.load(path)
+    except record_reader.RecordError as e:
+        print(f"[FATAL] {e}", file=sys.stderr)
+        sys.exit(1)
+    if not args.out_dir:
+        args.out_dir = str(path.parent)
+    ann_path, _, _ = record_reader.write(record, Path(args.out_dir) / "record", path.stem)
+    return [str(ann_path)]
+
+
 def _resolve_targets(args):
     # --- 1. ターゲットの収集とデフォルト設定 ---
-    raw_targets = list(args.targets)
+    raw_targets = _record_targets(args) if args.record else list(args.targets)
     if args.dir: raw_targets.extend(args.dir)
     if args.ann: raw_targets.append(args.ann)
     if args.seq: raw_targets.append(args.seq)

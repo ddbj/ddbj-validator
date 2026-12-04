@@ -107,6 +107,8 @@ class ValidationReporter:
                             "qualifier": res.get("qualifier"),
                             "location": res.get("location"),
                             "line_number": res.get("line_number"),
+                            # DDBJ Record（-r）のときだけ: その行が Record のどこか（JSON Pointer）
+                            **({"record_path": res["record_path"]} if res.get("record_path") else {}),
                             "external": res.get("internal_ignore", False),
                         })
             except FileNotFoundError:
