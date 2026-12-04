@@ -154,14 +154,17 @@ def _record_targets(args):
         print("[ERROR] -r/--record cannot be combined with ANN/FASTA targets.", file=sys.stderr)
         sys.exit(1)
     path = Path(args.record)
+    if not args.out_dir:
+        args.out_dir = str(path.parent)
     try:
         record = record_reader.load(path)
+        ann_path, _, _ = record_reader.write(record, Path(args.out_dir) / "record", path.stem)
     except record_reader.RecordError as e:
         print(f"[FATAL] {e}", file=sys.stderr)
         sys.exit(1)
-    if not args.out_dir:
-        args.out_dir = str(path.parent)
-    ann_path, _, _ = record_reader.write(record, Path(args.out_dir) / "record", path.stem)
+    except Exception as e:  # 形の崩れた Record。トレースバックではなく、読めなかったと言う
+        print(f"[FATAL] DDBJ Record を .ann / FASTA に書き出せません: {type(e).__name__}: {e}", file=sys.stderr)
+        sys.exit(1)
     return [str(ann_path)]
 
 
@@ -467,8 +470,9 @@ def _run(args, pairs, report_out_dir, target_dirs_for_report, skip_db, skip_ncbi
             if args.summary_table:
                 report_files += ["validation_report_table.txt", "validation_report_table.tsv"]
 
-        # 3. Autofix の承認と適用（--common-only はレポートのみ。fixed/ aa/ は作らない）
-        if not args.common_only:
+        # 3. Autofix の承認と適用（--common-only はレポートのみ。fixed/ aa/ は作らない）。
+        # DDBJ Record（-r）も同じ: 直るのは書き出した .ann で、Record ではない
+        if not args.common_only and not args.record:
             pipeline.run_autofix()
 
         # 既定（--clean 無し）では前回の fixed/ aa/ が残りうるので、今回書かなかったファイルを警告する

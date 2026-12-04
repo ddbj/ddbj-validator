@@ -60,8 +60,18 @@ def _record():
 
 
 def _write(tmp_path, record=None):
-    ann, fasta, paths = record_reader.write(record or _record(), tmp_path, "rec")
-    return ann.read_text().splitlines(), fasta.read_text(), paths
+    ann, fasta, record_map = record_reader.write(record or _record(), tmp_path, "rec")
+    return ann.read_text().splitlines(), fasta.read_text(), record_map
+
+
+def _sections(lines):
+    """entry 名 -> その entry の行（1 列目を除く）。"""
+    sections, name = {}, None
+    for line in lines:
+        cols = line.split("\t")
+        name = cols[0] or name
+        sections.setdefault(name, []).append("\t".join(cols[1:]))
+    return sections
 
 
 def test_record_level_goes_to_common_and_entry_level_under_the_entry(tmp_path):
@@ -77,18 +87,19 @@ def test_record_level_goes_to_common_and_entry_level_under_the_entry(tmp_path):
         "\t\t\tstreet\tYata 1111",
         "\t\t\tzip\t411-8540",
     ]
-    for expected in (
-        "\tREFERENCE\t\ttitle\tA genome", "\t\t\tstatus\tIn Press", "\t\t\tyear\t2026", "\t\t\tstart_page\t10",
-        "\tCOMMENT\t\tline\tfirst line", "\t\t\tline\tsecond line",
-        "\tDATE\t\thold_date\t20270131", "\tDATATYPE\t\ttype\tWGS", "\tDIVISION\t\tdivision\tBCT",
-        "\tDBLINK\t\tproject\tPRJDB1", "\t\t\tsequence read archive\tDRR000001",
-        "contig1\tTOPOLOGY\t\tcircular",
-        "contig2\tDBLINK\t\tbiosample\tSAMD00000001",
-        "\tgene\t1..3",
-        "\t\t\tpseudo",
-        "\t\t\tnote\ttwo lines",
+    sections = _sections(lines)
+    assert list(sections) == ["COMMON", "contig1", "contig2"]
+    for name, expected in (
+        ("COMMON", ["REFERENCE\t\ttitle\tA genome", "\t\tstatus\tIn Press", "\t\tyear\t2026", "\t\tstart_page\t10",
+                    "COMMENT\t\tline\tfirst line", "\t\tline\tsecond line",
+                    "DATE\t\thold_date\t20270131", "DATATYPE\t\ttype\tWGS", "DIVISION\t\tdivision\tBCT",
+                    "DBLINK\t\tproject\tPRJDB1", "\t\tsequence read archive\tDRR000001"]),
+        ("contig1", ["TOPOLOGY\t\tcircular", "CDS\t1..9\tproduct\thypothetical protein", "\t\tpseudo", "\t\tnote\ttwo lines"]),
+        ("contig2", ["DBLINK\t\tbiosample\tSAMD00000001", "gene\t1..3"]),
     ):
-        assert expected in lines, expected
+        for line in expected:
+            assert line in sections[name], (name, line)
+    assert not any("DBLINK" in line or "gene" in line for line in sections["contig1"])
 
     # 構造化コメントは tagset_id が先、項目は field_order、残りは名前順
     at = lines.index("\tST_COMMENT\t\ttagset_id\tGenome-Assembly-Data")
@@ -117,7 +128,9 @@ def test_every_entry_circular_is_said_once_in_common(tmp_path):
     assert [line for line in lines if "TOPOLOGY" in line] == ["\tTOPOLOGY\t\tcircular"]
 
 
-def test_a_third_party_set_is_typed_by_its_keywords_and_a_set_by_its_category(tmp_path):
+def test_a_third_party_set_is_typed_by_its_keywords_and_a_set_by_its_category():
+    assert record_reader._datatype(["MGA"], None) == "MGA"
+    assert record_reader._datatype(["TPA"], "TSA") == "TPA-TSA"
     assert record_reader._datatype(["TPA", "WGS"], None) == "TPA-WGS"
     assert record_reader._datatype(["TPA:assembly", "TSA"], None) == "TPA-TSA"
     assert record_reader._datatype(["TSA"], None) is None, "TSA は DIVISION"
@@ -125,8 +138,21 @@ def test_a_third_party_set_is_typed_by_its_keywords_and_a_set_by_its_category(tm
     assert record_reader._datatype([], "GNM") is None
 
 
+def test_a_set_by_its_category_alone_says_so_and_a_transcriptome_is_a_division(tmp_path):
+    record = _record()
+    record["sequences"]["keywords"] = []
+    record["provenance"] = {"submission_category": "TSA"}
+    for entry in record["sequences"]["entries"]:
+        del entry["division"]
+    lines, _, record_map = _write(tmp_path, record)
+
+    at = lines.index("\tDIVISION\t\tdivision\tTSA")
+    assert record_map["features"][record_map["rows"][at][0]] == "/provenance/submission_category"
+    assert not any("DATATYPE" in line for line in lines)
+
+
 def test_a_result_is_given_where_in_the_record_its_line_came_from(tmp_path):
-    lines, _, paths = _write(tmp_path)
+    lines, _, record_map = _write(tmp_path)
     cds = next(i for i, line in enumerate(lines) if "\tCDS\t" in line) + 1
     source = lines.index("\tsource\t1..9\torganism\tEscherichia coli") + 1
     results = record_reader.annotate([
@@ -136,7 +162,12 @@ def test_a_result_is_given_where_in_the_record_its_line_came_from(tmp_path):
         {"rule": "X4", "line_number": source, "qualifier": "geo_loc_name"},
         {"rule": "X5", "line_number": 1, "qualifier": "email"},
         {"rule": "X6", "line_number": None},
-    ], paths)
+        # 配列の結果の行番号は FASTA のもの: .ann の行としては読まず、entry を指す
+        {"rule": "SEQ0090", "line_number": 1, "feature_type": "sequence", "entry": "contig2"},
+        # 前処理の結果は行をメッセージに書く
+        {"rule": "ANN0040", "message": f"Non-ASCII characters detected. (Line {cds + 1})", "entry": "contig1"},
+        {"rule": "X7", "entry": "contig1"},
+    ], record_map)
 
     assert [r.get("record_path") for r in results] == [
         "/features/1/qualifiers/note/0",
@@ -145,9 +176,148 @@ def test_a_result_is_given_where_in_the_record_its_line_came_from(tmp_path):
         "/sequences/common_source/qualifiers/geo_loc_name/0",
         "/submission/submitters/0/email",
         None,
+        "/sequences/entries/1",
+        "/features/1/qualifiers/pseudo/0",
+        "/sequences/entries/0",
     ]
-    assert record_reader.read_map(tmp_path / "rec.ann") == paths
+    assert record_reader.read_map(tmp_path / "rec.ann") == record_map
     assert record_reader.read_map(tmp_path / "other.ann") is None
+
+
+def test_a_qualifier_is_looked_for_in_its_own_feature_only(tmp_path):
+    record = _record()
+    record["sequences"]["keywords"] = ["WGS"]  # DATATYPE と KEYWORD は同じところから来る
+    lines, _, record_map = _write(tmp_path, record)
+    datatype = lines.index("\tDATATYPE\t\ttype\tWGS") + 1
+
+    results = record_reader.annotate([{"rule": "X", "line_number": datatype, "qualifier": "keyword"}], record_map)
+
+    assert results[0]["record_path"] == "/sequences/keywords"
+
+
+def test_no_value_breaks_a_line(tmp_path):
+    record = _record()
+    record["submission"]["comments"] = ["page one\x0cpage two\n\n  \nlast\u2028line\n"]
+    record["sequences"]["entries"][0]["source_features"][0]["source"]["qualifiers"]["note"] = [{"value": "a\tb\r\nc"}]
+    record["features"][1]["type"] = "C\nDS"
+    record["features"][1]["location"] = None
+    record["features"][0]["qualifiers"] = {"no\nte": [{"value": 1}], "pseudo": "not a list"}
+    record["sequences"]["publications"] = [{}]
+    lines, _, record_map = _write(tmp_path, record)
+
+    assert len(lines) == len(record_map["rows"])
+    assert all(len(line.split("\t")) in (3, 4, 5) for line in lines)
+    assert "\tCOMMENT\t\tline\tpage one page two" in lines and "\t\t\tline\tlast line" in lines
+    assert "\t\t\tnote\ta b c" in lines
+    assert "\tREFERENCE\t" in lines, "書くもののない feature も 3 列"
+
+
+def test_what_is_not_a_record_s_shape_is_refused_with_where(tmp_path):
+    for change, where in (
+        (lambda e: e.insert(0, "junk"), "/sequences/entries/0"),
+        (lambda e: e[0].pop("alias"), "/sequences/entries/0/alias"),
+        (lambda e: e[1].update(alias=None), "/sequences/entries/1/alias"),
+        (lambda e: e[1].update(alias=["x"]), "/sequences/entries/1/alias"),
+        (lambda e: e[1].update(alias="contig1"), "/sequences/entries/1/alias"),
+    ):
+        record = _record()
+        change(record["sequences"]["entries"])
+        with pytest.raises(record_reader.RecordError, match=where):
+            record_reader.write(record, tmp_path, "rec")
+
+
+def test_wrong_types_elsewhere_do_not_stop_the_writing(tmp_path):
+    record = _record()
+    entry = record["sequences"]["entries"][0]
+    entry.update(division=["BCT"], accession=["A"], keywords=[1, None], comments=[3, "ok"], publications=["x", {"status": ["a"]}])
+    record["submission"]["submitters"][1]["abbreviation"] = {"a": 1}
+    record["submission"]["submitters"][0]["organizations"].append({"type": "consortium", "name": ["c"]})
+    record["sequences"]["structured_comments"][0]["field_order"] = [["x"], "Genome Coverage"]
+    record["features"] += ["junk", {"sequence_id": ["contig1"]}, {"sequence_id": "contig1", "type": 3, "location": {"a": 1}}]
+    record["relations"] += ["junk", {"source": {"type": "entry", "alias": ["contig1"]}, "target": {"db": ["sra"], "id": 1}}]
+    record["sequences"]["entries"][1]["sequence"] = "acgt\ud800"
+
+    lines, _, record_map = _write(tmp_path, record)
+
+    assert len(lines) == len(record_map["rows"])
+    assert [f["record_path"] for f in record_map["findings"]] == ["/features/2", "/features/3", "/sequences/entries/0/keywords"]
+
+
+def test_what_cannot_be_written_is_reported_and_not_dropped_unsaid(tmp_path):
+    record = _record()
+    entries = record["sequences"]["entries"]
+    entries.append({"alias": "scaffold1", "contig": {"components": []}})
+    entries.append({"alias": "contig3"})
+    entries[0]["keywords"] = ["GSC:MIxS"]
+    entries[0]["structured_comments"] = [{"tagset_id": "Assembly-Data", "fields": {}}]
+    record["features"].append({"sequence_id": "contig9", "type": "gene", "location": "1..3"})
+    record["features"].append({"sequence_id": "contig3", "type": "gene", "location": "1..3"})
+    lines, fasta, record_map = _write(tmp_path, record)
+
+    assert sorted((f["rule"], f["level"], f["entry"], f["record_path"]) for f in record_map["findings"]) == [
+        ("RCD0010", "error", "ALL", "/features/2"),
+        ("RCD0020", "error", "contig3", "/sequences/entries/3/sequence"),
+        ("RCD0030", "warning", "scaffold1", "/sequences/entries/2"),
+        ("RCD0040", "warning", "contig1", "/sequences/entries/0/keywords"),
+        ("RCD0040", "warning", "contig1", "/sequences/entries/0/structured_comments"),
+    ]
+    assert list(_sections(lines)) == ["COMMON", "contig1", "contig2"]
+    assert fasta.count(">") == 2
+    assert sum("KEYWORD" in line for line in lines) == 1 and sum("ST_COMMENT" in line for line in lines) == 1
+    assert record_reader.annotate([], record_map) == record_map["findings"]
+
+
+def test_a_relation_names_its_entry_once_by_alias_or_accession(tmp_path):
+    record = _record()
+    record["sequences"]["entries"][1]["accession"] = "contig2"  # TSUNAMI から来た record は alias が accession
+    record["sequences"]["entries"][0]["accession"] = "LC000001"
+    record["relations"].append({"source": {"type": "entry", "accession": "LC000001"}, "target": {"db": "sra", "id": "DRR000002"}})
+    sections = _sections(_write(tmp_path, record)[0])
+
+    assert [line for line in sections["contig2"] if "biosample" in line] == ["DBLINK\t\tbiosample\tSAMD00000001"]
+    assert "DBLINK\t\tsequence read archive\tDRR000002" in sections["contig1"]
+
+
+def test_an_entry_s_own_and_a_second_source(tmp_path):
+    record = _record()
+    entry = record["sequences"]["entries"][1]
+    entry["submitters"] = [{"role": "submitter", "abbreviation": "Yata,T."}]
+    entry["publications"] = [{"title": "Its own"}]
+    entry["keywords"] = ["HTG"]
+    record["sequences"]["keywords"] = []
+    entry["source_features"].append({"location": "5..10", "source": {"qualifiers": {"focus": [{}]}}})
+    record["projects"] = [{"locus_tag_prefix": [{"prefix": "ABC"}]}]
+    record["features"][0]["locus_tag_id"] = "00010"
+    lines = _sections(_write(tmp_path, record)[0])["contig2"]
+
+    for line in ("SUBMITTER\t\tab_name\tYata,T.", "REFERENCE\t\ttitle\tIts own", "KEYWORD\t\tkeyword\tHTG",
+                 "gene\t1..3\tlocus_tag\tABC_00010"):
+        assert line in lines, line
+    # /focus のある source が主: common_source はそちらに重なり、もう一方には重ならない
+    at = lines.index("source\t5..10\torganism\tEscherichia coli")
+    assert lines[at + 1:at + 5] == ["\t\tmol_type\tgenomic DNA", "\t\tstrain\tK-12", "\t\tgeo_loc_name\tJapan", "\t\tfocus"]
+    assert lines[lines.index("source\t1..10\torganism\tEscherichia coli") + 2].startswith("source")
+
+
+def test_the_report_says_where_in_the_record(tmp_path, monkeypatch):
+    """CLI を通して: validation_report.json の messages に record_path が載り、fixed/ は作らない。"""
+    import sys
+
+    from apps.ddbj import cli
+
+    path = tmp_path / "rec.json"
+    record = _record()
+    record["features"].append({"sequence_id": "contig9", "type": "gene", "location": "1..3"})
+    path.write_text(json.dumps(record))
+    monkeypatch.setattr(sys, "argv", ["ddbj", "-r", str(path), "-l", "--json", "-j", "1"])
+    cli.main()
+
+    report = json.loads((tmp_path / "reports" / "validation_report.json").read_text())
+    by_rule = {m["id"]: m for m in report["messages"]}
+    assert by_rule["RCD0010"]["record_path"] == "/features/2" and by_rule["RCD0010"]["level"] == "error"
+    assert by_rule["ANN1210"]["record_path"].startswith("/sequences/entries/")
+    assert report["validity"] is False
+    assert not (tmp_path / "fixed").exists() and not (tmp_path / "aa").exists()
 
 
 def test_what_is_written_is_read_by_the_parser_as_the_record_says(tmp_path):

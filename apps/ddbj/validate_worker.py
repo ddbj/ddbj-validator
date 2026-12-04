@@ -296,9 +296,9 @@ def _write_worker_jsonl(ann_path, tmp_dir_str, is_web_mode, file_results, file_p
 
     # DDBJ Record から書き出した .ann なら、結果の行が Record のどこかを添える
     from apps.ddbj import record_reader
-    record_paths = record_reader.read_map(ann_path)
-    if record_paths:
-        record_reader.annotate(file_results, record_paths)
+    record_map = record_reader.read_map(ann_path)
+    if record_map:
+        file_results = record_reader.annotate(list(file_results), record_map)
 
     tmp_jsonl_path = Path(tmp_dir_str) / f"{Path(ann_path).name}.jsonl"
 
