@@ -107,6 +107,8 @@ class ValidationReporter:
                             "qualifier": res.get("qualifier"),
                             "location": res.get("location"),
                             "line_number": res.get("line_number"),
+                            # DDBJ Record（-r）のときだけ: その行が Record のどこか（JSON Pointer）
+                            **({"record_path": res["record_path"]} if res.get("record_path") else {}),
                             # 印はルールのクラス（BaseRule.internal_ignore / non_ignorable_ids）と、
                             # クラスを通らない parser などの出し口が付ける。付け忘れは ignore 可に倒す
                             # FATAL は出し口に関わらず ignore 不可（念のためここでも倒す）
