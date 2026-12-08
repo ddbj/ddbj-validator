@@ -577,7 +577,8 @@ class GEA_SR0016(GeaRule):
 
     def validate(self, sub, context):
         from common.magetab.charnorm import (fix_warning_message, residual_error_message,
-                                             whitespace_warning_message, location_text)
+                                             whitespace_warning_message, location_text,
+                                             whitespace_location)
         if not sub.sdrf:
             return []
         out = []
@@ -588,7 +589,8 @@ class GEA_SR0016(GeaRule):
             where = fx["where"] if fx["line"] is None else f"{fx['where']}, row {fx['line']}"
             if fx.get("whitespace"):   # 空白の auto cleanup（2026-10-03）
                 out.append(self.result(message=whitespace_warning_message(where, fx["original"], fx["fixed"]),
-                                       level="warning", column=fx["where"], line=fx["line"]))
+                                       level="warning", column=fx["where"], line=fx["line"],
+                                       location=whitespace_location(fx)))
             if fx["mapped"]:
                 out.append(self.result(message=fix_warning_message(where, fx["mapped"]),
                                        level="warning", column=fx["where"], line=fx["line"],

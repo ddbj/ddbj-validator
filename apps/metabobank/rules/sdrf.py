@@ -618,7 +618,8 @@ class MB_SR0030(MbRule):
 
     def validate(self, sub, context):
         from apps.metabobank.charnorm import (fix_warning_message, residual_error_message,
-                                              whitespace_warning_message, location_text)
+                                              whitespace_warning_message, location_text,
+                                              whitespace_location)
         if not sub.sdrf:
             return []
         out = []
@@ -635,7 +636,8 @@ class MB_SR0030(MbRule):
                 out.append(self.result(message=whitespace_warning_message(where, fx["original"], fx["fixed"]),
                                        level="warning", assay=_assay(sub, row), line=line,
                                        column=fx["where"], value=fx["fixed"],
-                                       source_name=_source_name(sub, row)))
+                                       source_name=_source_name(sub, row),
+                                       location=whitespace_location(fx)))
             if fx["mapped"]:
                 out.append(self.result(message=fix_warning_message(where, fx["mapped"]),
                                        level="warning", assay=_assay(sub, row), line=line,
