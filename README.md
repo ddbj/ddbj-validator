@@ -239,6 +239,45 @@ ddbj-validator --scope source -f submission.ann   # FASTA は不要
   - `scope` は `--scope source` のとき `"common_source"` です。
 - **Web API**: `ddbj_annotation` ロールに `.ann` を送ると、同じ形で `result` に入ります。`scope` フォームで `common`（既定）か `source` を選べます。
 
+### DDBJ Record（v3 JSON）を検証する（`-r`）
+
+```bash
+# DDBJ Record 入力（v3 JSON。record の sequences.entries と features を検証する）
+ddbj-validator ddbj -r record.json --json
+```
+
+`.ann` と FASTA の代わりに、塩基配列（Trad）の DDBJ Record を検証します。検証は、前処理から
+レポートまで `.ann` と FASTA のファイルを前提にしているので、Record を同じ内容の `.ann` / FASTA に
+書き出してから、そのまま通します（出力先の `record/`。検証のための一時ファイルで、登録に使う
+ものではありません）。Record のどこを `.ann` の何に書くかは `apps/ddbj/record_reader.py` の
+docstring にまとめてあります。要点:
+
+- **結果には Record の場所が付きます。** JSON レポートの `messages[].record_path`（JSON Pointer。
+  例 `/features/4529/qualifiers/transl_except/0`）です。feature についての結果は feature を、
+  qualifier を名指す結果はその（最初の）値を指します。`line_number` は書き出した `.ann` の行です。
+  テキストのレポートでは `Line[N]` の代わりに出ます。
+- record のもの（`submission.submitters`、`sequences.publications`、`sequences.keywords` など）は
+  COMMON に、entry のものはその entry の下に書きます。`common_source` は entry の主たる source に
+  重ねて書きます（COMMON のテンプレートにはしません）。
+- **`DATATYPE` は Record に無いので、`sequences.keywords`（無ければ `provenance.submission_category`）
+  から決めます。** `WGS` / `TLS` / `TPA…` / `MGA`。TSA は `DIVISION` です（entry が別の division を
+  言わない限り）。`DIVISION` は COMMON に 1 つなので、entry の division は全部が同じときだけ書きます。
+- **`.ann` に書けないものは検証されません。** taxonomy_id、accession、GFF 由来の項目などです。
+  書くと意味が変わるものは、書かずに reader の結果として報告します: `sequence_id` がどの entry も
+  指さない・type の無い feature（`RCD0010`）、sequence の無い・書くものの無い entry（`RCD0020`）、
+  contig の entry（`RCD0030`）、record と entry の両方にある keywords / structured_comments の
+  entry 側（`RCD0040`）、そのほか（`RCD0050`: entry ごとに違う division、どの entry も指さない
+  relation、形の違う qualifier）。
+- `.ann` の約束に収まらない値（非 ASCII、値の中の `"`、1 万字を超える値など）は直さずに書くので、
+  `.ann` のときと同じルールが指摘します。行や列を割る文字（改行・タブ）だけは空白にします。
+- autofix はしません（`fixed/`・`aa/` を作りません）。Record は書き換えません。前処理が `.ann` に
+  対してする掃除（前後の空白や `"`、連続する空白）は Record には及ばないので、auto-cleanup ではなく
+  warning として出します。
+- entry が object でない、alias が文字列でない・空・重複する Record は、検証を始めずに断ります。
+  スキーマ検証（`ddbj-record`）はまだ通していません。
+- Record を丸ごとメモリに読みます。大きなセットには向きません。
+- Web API（`ddbj_record`）は BioProject / BioSample / DRA だけで、Trad の Record はまだ受けません。
+
 ### NCBI API の設定（推奨）
 
 `-n` オプションで NCBI API（E-utilities）を利用する場合、NCBI の利用ガイドラインに沿って
@@ -295,7 +334,7 @@ NCBI_API_EMAIL=あなたのメールアドレス
 
 | サブコマンド | 対象 | 入力 |
 |---|---|---|
-| `ddbj`（省略可・既定） | 塩基配列アノテーション | `.ann` ＋ FASTA のペア（ディレクトリ） |
+| `ddbj`（省略可・既定） | 塩基配列アノテーション | `.ann` ＋ FASTA のペア（ディレクトリ） / DDBJ Record（v3 JSON） |
 | `bioproject` | BioProject | XML / DDBJ Record（v3 JSON） |
 | `biosample` | BioSample | XML / TSV / DDBJ Record（v3 JSON） |
 | `dra` | DRA（Sequence Read Archive） | Submission/Experiment/Run/Analysis XML / DDBJ Record（v3 JSON） |

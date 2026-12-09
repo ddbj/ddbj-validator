@@ -107,6 +107,8 @@ class ValidationReporter:
                             "qualifier": res.get("qualifier"),
                             "location": res.get("location"),
                             "line_number": res.get("line_number"),
+                            # DDBJ Record（-r）のときだけ: その行が Record のどこか（JSON Pointer）
+                            **({"record_path": res["record_path"]} if res.get("record_path") else {}),
                             "external": res.get("internal_ignore", False),
                         })
             except FileNotFoundError:
@@ -541,7 +543,8 @@ class ValidationReporter:
 
         parts.extend([res.get('entry', ''), res.get('feature_type', "") or res.get('target', "")])
         if self.show_location and res.get('location'): parts.append(res.get('location'))
-        parts.extend([res.get('qualifier', ''), line_str, msg])
+        # DDBJ Record（-r）の結果は、行（書き出した .ann のもの）の代わりに Record の場所を言う
+        parts.extend([res.get('qualifier', ''), res.get('record_path') or line_str, msg])
 
         return ":".join(str(p) for p in parts if p != "")
 
