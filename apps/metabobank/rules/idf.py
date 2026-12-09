@@ -457,7 +457,8 @@ class MB_IR0024(MbRule):
 
     def validate(self, sub, context):
         from apps.metabobank.charnorm import (fix_warning_message, residual_error_message,
-                                              whitespace_warning_message, location_text)
+                                              whitespace_warning_message, location_text,
+                                              whitespace_location)
         if not sub.idf:
             return []
         out = []
@@ -465,9 +466,11 @@ class MB_IR0024(MbRule):
             if fx["target"] != "IDF":
                 continue
             if fx.get("whitespace"):   # 空白の auto cleanup（2026-10-03）
+                # 複数値の欄は何番目か（Protocol 系は Protocol Name も）を出す。箇所は details に全部（2026-12-08）
                 out.append(self.result(
-                    message=whitespace_warning_message(fx["where"], fx["original"], fx["fixed"]),
-                    level="warning", field=fx["where"], value=fx["fixed"]))
+                    message=whitespace_warning_message(fx.get("label") or fx["where"], fx["original"], fx["fixed"]),
+                    level="warning", field=fx["where"], value=fx["fixed"],
+                    location=whitespace_location(fx)))
             if fx["mapped"]:
                 out.append(self.result(
                     message=fix_warning_message(fx["where"], fx["mapped"]), level="warning",

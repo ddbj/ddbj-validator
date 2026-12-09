@@ -15,6 +15,7 @@ common/resources へ置き、GEA と MetaboBank で同じ表を使う（二重�
 SDRF セルの改行は従来どおり制御文字として error）。囲みクオートは csv が処理するので触らない。
 """
 import functools
+import re
 
 from common.cleanup import clean_value
 from common.definitions import load_common_definitions as load_definitions
@@ -75,15 +76,70 @@ def fix_warning_message(where, mapped):
 
 
 def whitespace_warning_message(where, original, fixed):
-    """空白の auto cleanup（前後の空白・連続空白）を適用した報告（warning）用メッセージ。"""
+    """空白の auto cleanup（前後の空白・連続空白）を適用した報告（warning）用メッセージ。
+
+    値は出さず箇所の数だけにする（2026-12-08）。以前は前後を 80 文字で切って並べていたので、
+    変わったのが 80 文字より後ろだと `'A...' -> 'A...'` と同じに見えた（MTBKS21 の Protocol Description）。
+    箇所の抜粋は whitespace_location が details に全部出す。
+    """
+    n = len(_whitespace_spans(original))
     return (f"Leading/trailing or consecutive whitespace was removed. "
-            f"({where}: '{_short(original)}' -> '{_short(fixed)}')")
+            f"({where}: {n} place{'s' if n != 1 else ''})")
 
 
-def _short(s, n=80):
-    """報告用に長い値（Protocol Description など）を切り詰める。改行は見えるように \\n にする。"""
-    s = s.replace("\n", "\\n")
-    return s if len(s) <= n else s[:n] + "..."
+_WS_RUN_RE = re.compile(r"\s+")
+
+
+def _whitespace_spans(original):
+    """cleanup で消えた・置き換わった空白の範囲 [(start, end), ...] を返す（normalize 後の文字列上の位置）。
+
+    空白の連なり 1 つを 1 箇所とする（`a   b` → `a b` は 1 箇所）。clean_value(keep_newlines=True) と同じ規則で
+    連なりごとに直した後の形を決め、変わるものだけを拾う: 前後の空白は消える、改行を含む連なりは改行だけ
+    （`\\r\\n` / `\\r` は `\\n`）、改行を含まない連なりは半角空白 1 つ。
+    """
+    base = normalize(original)[0] if original else original
+    if not base:
+        return []
+    spans = []
+    for m in _WS_RUN_RE.finditer(base):
+        run = m.group()
+        if m.start() == 0 or m.end() == len(base):
+            spans.append(m.span())
+            continue
+        nl = run.replace("\r\n", "\n").replace("\r", "\n").count("\n")
+        if run != ("\n" * nl if nl else " "):
+            spans.append(m.span())
+    return spans
+
+
+def _ws_disp(c):
+    """消した空白の表示: 半角空白は `·`、タブ・改行は `\\t` `\\n`、そのほかは U+XXXX。"""
+    return {" ": "·", "\t": "\\t", "\n": "\\n", "\r": "\\r"}.get(c, f"U+{ord(c):04X}")
+
+
+def _esc(s):
+    """抜粋の前後の文字列で、改行・タブを見える形にする。"""
+    return s.replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r")
+
+
+def whitespace_location(fx, ctx=20):
+    """空白の cleanup の全箇所の抜粋（details の位置表示用）。件数の上限は付けない。
+
+    消した空白の連なりを `[ ]` で囲み、空白は `·` で見せる: `"...3 min,[··]Centrifugation..."`。
+    """
+    original = fx.get("original", "")
+    spans = _whitespace_spans(original)
+    if not spans:
+        return ""
+    base = normalize(original)[0]
+    out = []
+    for i1, i2 in spans:
+        pre = _esc(base[max(0, i1 - ctx):i1])
+        post = _esc(base[i2:i2 + ctx])
+        ws = "".join(_ws_disp(c) for c in base[i1:i2])
+        out.append('"' + ("..." if i1 > ctx else "") + f"{pre}[{ws}]{post}"
+                   + ("..." if i2 + ctx < len(base) else "") + '"')
+    return ", ".join(out)
 
 
 def _clean(text):
