@@ -1,0 +1,34 @@
+COMMON	SUBMITTER		ab_name	Mishima,H.
+			ab_name	Robertson,G.R.
+			contact	Hanako Mishima
+			email	mishima@ddbj.nig.ac.jp
+			institute	National Institute of Genetics
+			department	DNA Data Bank of Japan
+			country	Japan
+			state	Shizuoka
+			city	Mishima
+			street	Yata 1111
+			zip	411-8540
+	REFERENCE		title	Mouse Genome Sequencing
+			ab_name	Robertson,G.R.
+			ab_name	Mishima,H.
+			year	2026
+			status	Unpublished
+seq1	source	1..120	organism	Mus musculus
+			mol_type	genomic DNA
+	CDS	16..105	transl_table	1
+			product	hypothetical protein
+			citation	[1]
+			note	ANN3320 fail ANN0465 pass
+seq2	source	1..120	organism	Mus musculus
+			mol_type	genomic DNA
+	CDS	16..105	transl_table	1
+			product	hypothetical protein
+			citation	1
+			note	ANN3320 pass ANN0465 pass
+seq3	source	1..120	organism	Mus musculus
+			mol_type	genomic DNA
+	CDS	16..105	transl_table	1
+			product	hypothetical protein
+			codon_start	1.0
+			note	AXS6420 fail ANN0465 pass ANN3320 pass

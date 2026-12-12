@@ -5023,10 +5023,10 @@
     "citation": {
       "format_pattern": "^\\d+$",
       "format_rule": {
-        "rule_id": "ANN0465",
-        "alternate_id": "",
-        "level": "error",
-        "message": "Invalid citation format."
+        "rule_id": "ANN3320",
+        "alternate_id": "JP0119",
+        "level": "warning",
+        "message": "The citation qualifier must contain only numbers (0-9)."
       }
     },
     "clone": {
@@ -5036,15 +5036,7 @@
     "collected_by": {
       "max_length": 4000
     },
-    "codon_start": {
-      "format_pattern": "^\\d+$",
-      "format_rule": {
-        "rule_id": "ANN0465",
-        "alternate_id": "",
-        "level": "error",
-        "message": "Invalid codon_start format."
-      }        
-    },
+    "codon_start": {},
     "collection_date": {
       "max_length": 4000,
       "format_pattern": "^(?:\\d{4}(?:-\\d{2}(?:-\\d{2}(?:T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?(?:Z|[+-]\\d{2}:\\d{2})?)?)?)?|(?:\\d{2}-)?[A-Za-z]{3}-\\d{4})(?:/(?:\\d{4}(?:-\\d{2}(?:-\\d{2}(?:T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?(?:Z|[+-]\\d{2}:\\d{2})?)?)?)?|(?:\\d{2}-)?[A-Za-z]{3}-\\d{4}))?$",
