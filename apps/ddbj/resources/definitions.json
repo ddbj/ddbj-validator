@@ -4648,7 +4648,7 @@
       }
     },
     "line": {
-      "qualifier_type": "metadat  a_field",
+      "qualifier_type": "metadata_field",
       "format_pattern": "^[^\\\\]*$",
       "format_rule": {
         "rule_id": "ANN0186", 
@@ -5024,7 +5024,7 @@
       "format_pattern": "^\\d+$",
       "format_rule": {
         "rule_id": "ANN3320",
-        "alternate_id": "JP0119",
+        "alternate_id": "",
         "level": "warning",
         "message": "The citation qualifier must contain only numbers (0-9)."
       }

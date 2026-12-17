@@ -117,6 +117,15 @@ class Validator:
             ANN1410(), # [ERROR] Inconsistent sample qualifiers
             ANN1420(), # [ERROR] Inconsistent sample qualifiers
             ANN1580(), # [ERROR] A main source feature must cover the entire sequence
+            ANN1600(), # [ERROR, internal ignore] No source covers the entire sequence; first source is the main
+            ANN1725(), # [ERROR] focus/transgenic not allowed with a single source
+            ANN1730(), # [ERROR] focus or transgenic required for sources with different organisms
+            ANN1735(), # [ERROR] More than one source has focus
+            ANN1740(), # [ERROR] focus not allowed when all sources have the same organism
+            ANN1745(), # [ERROR] focus and transgenic in the same entry
+            ANN1750(), # [ERROR] More than one source has transgenic
+            ANN1760(), # [ERROR] transgenic is restricted to SYN division
+            ANN1765(), # [ERROR] More than one source in CON entries
             ANN1620(), # [ERROR] All source features must have the same 'mol_type' value.
             ANN1625(), # [ERROR] The rRNA and tRNA features are not permitted when mol_type is 'mRNA'
             ANN1626(), # [ERROR] The tRNA and CDS features are not permitted when the mol_type is 'rRNA'

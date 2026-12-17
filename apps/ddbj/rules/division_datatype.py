@@ -358,15 +358,14 @@ class DIV_TYPE_STATIC_VALIDATOR(BaseRule):
                     res = self.feature_result(record, source_feats[0], msg, level="warning", rule="ANN4005", target="source")
                     results.append(res)
 
-                # 禁止Qualifier (unsupported_qualifiers) のチェック
+                # 禁止 qualifier（submission_types の unsupported_qualifiers）: ANN4006。
+                # ANN4004（必須）・ANN4005（推奨）と同じく DATATYPE ごとの source qualifier の検査。
+                # set を回すと結果の並びが実行ごとに変わるのでアルファベット順にする
                 for feat in source_feats:
-                    for iq in unsupported_quals:
+                    for iq in sorted(unsupported_quals):
                         if iq in feat.qualifiers:
-                            err_info = DIVISION_QUALIFIER_VALIDATOR.QUAL_ERRORS.get(
-                                iq, 
-                                {"rule_id": "ANNXXXX", "msg": f"The '{iq}' qualifier is not permitted for DATATYPE '{tags_str}'."}
-                            )
-                            res = self.feature_result(record, feat, err_info["msg"], level="error", qualifier=iq, rule=err_info["rule_id"], target="source")
+                            msg = f"The '{iq}' qualifier is not permitted for DATATYPE '{tags_str}'."
+                            res = self.feature_result(record, feat, msg, level="error", qualifier=iq, rule="ANN4006", target="source")
                             results.append(res)
         return results
 
