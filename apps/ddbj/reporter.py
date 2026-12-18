@@ -107,7 +107,9 @@ class ValidationReporter:
                             "qualifier": res.get("qualifier"),
                             "location": res.get("location"),
                             "line_number": res.get("line_number"),
-                            "external": res.get("internal_ignore", False),
+                            # 印はルールのクラス（BaseRule.internal_ignore / non_ignorable_ids）と、
+                            # クラスを通らない parser などの出し口が付ける。付け忘れは ignore 可に倒す
+                            "external": res.get("internal_ignore", True),
                         })
             except FileNotFoundError:
                 continue

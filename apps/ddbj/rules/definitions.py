@@ -13,6 +13,9 @@ class ANN_DICT_VALIDATOR(BaseRule):
     および【値に依存する相互排他・依存関係】をすべて一括チェック。
     """
     rule_id = "ANN_DICT_MASTER"
+    non_ignorable_ids = frozenset({"ANN0465", "ANN0600", "ANN0610", "ANN0645", "ANN0670", "ANN1570", "ANN3190", "ANN3191"})  # 表の Internal ignore: false（公開を止める error）
+    # ANN0225（必須 feature。SUBMITTER など）は ignore 可。表では false だったが、SUBMITTER が無く
+    # REFERENCE だけの CON エントリ（BA000015 など）が実在するため true に変えた（2026-12-18）
     target = "ALL_FEATURES"
     description = "Dictionary-driven feature and qualifier validation"
     requires_rdb = False
@@ -117,8 +120,7 @@ class ANN_DICT_VALIDATOR(BaseRule):
                 sing_clean = f_type_def
                 if local_counts.get(sing_clean, 0) > 1:
                     msg = sing_rule.get("message", f"More than one {f_type_def} is not allowed.")
-                    # internal_ignore はそのまま渡す
-                    res = self.format_result(entry_id=entry_id, message=msg, level=sing_rule.get("level", "error").lower(), feature_type=f_type_def, internal_ignore=sing_rule.get("internal_ignore", True), rule=sing_rule.get("rule_id", "ANN0645"), target=f_type_def)
+                    res = self.format_result(entry_id=entry_id, message=msg, level=sing_rule.get("level", "error").lower(), feature_type=f_type_def, rule=sing_rule.get("rule_id", "ANN0645"), target=f_type_def)
                     results.append(res)
 
         # エントリー単位の必須 Feature チェック
@@ -131,14 +133,14 @@ class ANN_DICT_VALIDATOR(BaseRule):
             for req_feat, rule_info in mandatory_features.items():
                 req_clean = req_feat.strip()
                 if total_counts.get(req_clean, 0) == 0:
-                    res = self.format_result(entry_id=entry_id, message=rule_info.get("message"), level=rule_info.get("level", "error").lower(), feature_type=req_feat, internal_ignore=rule_info.get("internal_ignore", True), rule=rule_info.get("rule_id", "ANN0225"), target="feature")
+                    res = self.format_result(entry_id=entry_id, message=rule_info.get("message"), level=rule_info.get("level", "error").lower(), feature_type=req_feat, rule=rule_info.get("rule_id", "ANN0225"), target="feature")
                     results.append(res)
 
             singleton_features = ddbj_dict.get("entries", {}).get("singleton_features", {})
             for sing_feat, rule_info in singleton_features.items():
                 sing_clean = sing_feat
                 if local_counts.get(sing_clean, 0) > 1:
-                    res = self.format_result(entry_id=entry_id, message=rule_info.get("message"), level=rule_info.get("level", "warning").lower(), feature_type=sing_feat, internal_ignore=rule_info.get("internal_ignore", True), rule=rule_info.get("rule_id", "ANN2690"), target="feature")
+                    res = self.format_result(entry_id=entry_id, message=rule_info.get("message"), level=rule_info.get("level", "warning").lower(), feature_type=sing_feat, rule=rule_info.get("rule_id", "ANN2690"), target="feature")
                     results.append(res)
         return results
 
@@ -166,13 +168,13 @@ class ANN_DICT_VALIDATOR(BaseRule):
         for req_qual, rule_info in f_def.get("mandatory_qualifiers", {}).items():
             if req_qual not in feature.qualifiers:
                 msg = rule_info.get("message", f"'{req_qual}' is required.")
-                res = self.feature_result(record, feature, msg, level=rule_info.get("level", "error").lower(), qualifier=req_qual, internal_ignore=rule_info.get("internal_ignore", True), entry=getattr(feature, 'original_entry_id', entry_id), rule=rule_info.get("rule_id", "UNKNOWN_RULE"), target=f_type)
+                res = self.feature_result(record, feature, msg, level=rule_info.get("level", "error").lower(), qualifier=req_qual, entry=getattr(feature, 'original_entry_id', entry_id), rule=rule_info.get("rule_id", "UNKNOWN_RULE"), target=f_type)
                 results.append(res)
 
         for sing_qual, rule_info in f_def.get("singleton_qualifiers", {}).items():
             if sing_qual in feature.qualifiers and len(feature.qualifiers[sing_qual]) > 1:
                 msg = rule_info.get("message", f"Duplicated '{sing_qual}'.")
-                res = self.feature_result(record, feature, msg, level=rule_info.get("level", "error").lower(), qualifier=sing_qual, internal_ignore=rule_info.get("internal_ignore", True), entry=getattr(feature, 'original_entry_id', entry_id), rule=rule_info.get("rule_id", "UNKNOWN_RULE"), target=f_type)
+                res = self.feature_result(record, feature, msg, level=rule_info.get("level", "error").lower(), qualifier=sing_qual, entry=getattr(feature, 'original_entry_id', entry_id), rule=rule_info.get("rule_id", "UNKNOWN_RULE"), target=f_type)
                 results.append(res)
 
         for rule in f_def.get("either_one_mandatory_qualifiers", []):
@@ -182,7 +184,7 @@ class ANN_DICT_VALIDATOR(BaseRule):
             if not has_any:
                 msg = rule.get("message", f"At least one of {choices} is required for '{f_type}' feature.")
                 qualifier_label = ", ".join(choices)
-                res = self.feature_result(record, feature, msg, level=rule.get("level", "error").lower(), qualifier=qualifier_label, internal_ignore=rule.get("internal_ignore", True), entry=getattr(feature, 'original_entry_id', entry_id), rule=rule.get("rule_id", "ANN0000"), target=f_type)
+                res = self.feature_result(record, feature, msg, level=rule.get("level", "error").lower(), qualifier=qualifier_label, entry=getattr(feature, 'original_entry_id', entry_id), rule=rule.get("rule_id", "ANN0000"), target=f_type)
                 results.append(res)
         return results
 
@@ -218,7 +220,6 @@ class ANN_DICT_VALIDATOR(BaseRule):
                     dt_rule = datatype_rules.get(active_dt)
                     if not dt_rule: continue
                     
-                    ignore_flag = dt_rule.get("internal_ignore", True)
                     
                     # 1. invalid_moltype チェック
                     invalid_moltypes = dt_rule.get("invalid_moltype", [])
@@ -227,7 +228,7 @@ class ANN_DICT_VALIDATOR(BaseRule):
                             if invalid_m == m_val:
                                 rule_id = dt_rule.get("invalid_moltype_rule_id", "ANN0580" if active_dt == "TSA" else "ANN0570")
                                 msg = dt_rule.get("invalid_moltype_message", f"{active_dt} entries should not be mol_type {invalid_m}.")
-                                res = self.feature_result(record, feature, msg, level="error", qualifier=q_name, internal_ignore=ignore_flag, entry=getattr(feature, 'original_entry_id', entry_id), rule=rule_id, target="sequence")
+                                res = self.feature_result(record, feature, msg, level="error", qualifier=q_name, entry=getattr(feature, 'original_entry_id', entry_id), rule=rule_id, target="sequence")
                                 results.append(res)
                                 
                     # 2. required_moltype チェック
@@ -243,7 +244,7 @@ class ANN_DICT_VALIDATOR(BaseRule):
                             if m_val not in allowed_set:
                                 msg = f"{msg_base} (Found: '{m_val}')"
                                 rule_id = dt_rule.get("required_moltype_rule_id", "ANN0575")
-                                res = self.feature_result(record, feature, msg, level="error", qualifier=q_name, internal_ignore=ignore_flag, entry=getattr(feature, 'original_entry_id', entry_id), rule=rule_id, target="mol_type")
+                                res = self.feature_result(record, feature, msg, level="error", qualifier=q_name, entry=getattr(feature, 'original_entry_id', entry_id), rule=rule_id, target="mol_type")
                                 results.append(res)
 
             q_def = qualifiers_dict.get(q_name) or {}
@@ -329,7 +330,6 @@ class ANN_DICT_VALIDATOR(BaseRule):
                 rule_id = unique_rule.get("rule_id", "ANN0000")
                 level = unique_rule.get("level", "error").lower()
                 base_msg = unique_rule.get("message", f"Duplicate value in '{q_name}'.")
-                ignore_flag = unique_rule.get("internal_ignore", True)
                 
                 values_to_check = q_values if isinstance(q_values, list) else [q_values]
                 
@@ -350,7 +350,7 @@ class ANN_DICT_VALIDATOR(BaseRule):
                     val_str = str(val)
                     if val_str in seen_values:
                         msg = f"{base_msg} (Found: '{val_str}')"
-                        res = self.feature_result(record, feature, msg, level=level, qualifier=q_name, internal_ignore=ignore_flag, entry=getattr(feature, 'original_entry_id', entry_id), rule=rule_id, target=f_type)
+                        res = self.feature_result(record, feature, msg, level=level, qualifier=q_name, entry=getattr(feature, 'original_entry_id', entry_id), rule=rule_id, target=f_type)
                         results.append(res)
                     else:
                         seen_values.add(val_str)
@@ -384,7 +384,7 @@ class ANN_DICT_VALIDATOR(BaseRule):
                         base_msg = custom_msg if custom_msg else rule_info.get('message', '')
                         msg = f"{base_msg} (Found: '{val}')".strip()
                         
-                        res = self.feature_result(record, feature, msg, level=rule_info.get("level", "warning").lower(), qualifier=q_name, internal_ignore=rule_info.get("internal_ignore", True), entry=getattr(feature, 'original_entry_id', entry_id), rule=rule_info.get("rule_id", "ANN3290"), target=f_type)
+                        res = self.feature_result(record, feature, msg, level=rule_info.get("level", "warning").lower(), qualifier=q_name, entry=getattr(feature, 'original_entry_id', entry_id), rule=rule_info.get("rule_id", "ANN3290"), target=f_type)
                         
                         if suggested_fix:
                             res["autofix"] = True
@@ -449,7 +449,6 @@ class ANN_DICT_VALIDATOR(BaseRule):
                 rule_id = fmt_rule.get("rule_id", "ANN0185")
                 level = fmt_rule.get("level", "error").lower()
                 base_msg = fmt_rule.get("message", f"Invalid format for '{q_name}'.")
-                ignore_flag = fmt_rule.get("internal_ignore", True)
                 
                 for val in q_values:
                     if q_name in ("collection_date", "geo_loc_name") and val.lower() in missing_reporting_terms:
@@ -457,7 +456,7 @@ class ANN_DICT_VALIDATOR(BaseRule):
                         
                     if val != "" and not pattern.match(val):
                         msg = f"{base_msg} (Found: '{val}')"
-                        res = self.feature_result(record, feature, msg, level=level, qualifier=q_name, internal_ignore=ignore_flag, entry=getattr(feature, 'original_entry_id', entry_id), rule=rule_id, target=f_type)
+                        res = self.feature_result(record, feature, msg, level=level, qualifier=q_name, entry=getattr(feature, 'original_entry_id', entry_id), rule=rule_id, target=f_type)
                         results.append(res)
                                                 
             # =====================================================================
@@ -470,7 +469,6 @@ class ANN_DICT_VALIDATOR(BaseRule):
                 rule_id = length_rule.get("rule_id", "ANN3100")
                 level = length_rule.get("level", "error").lower() 
                 base_msg = length_rule.get("message", f"Maximum length for '{q_name}' is {max_len:,} characters.")
-                ignore_flag = length_rule.get("internal_ignore", True)
                 
                 values_to_check = q_values if isinstance(q_values, list) else [q_values]
                 
@@ -478,7 +476,7 @@ class ANN_DICT_VALIDATOR(BaseRule):
                     val_str = str(val) 
                     if len(val_str) > max_len: 
                         msg = f"{base_msg} (Found: {len(val_str):,} chars)"
-                        res = self.feature_result(record, feature, msg, level=level, qualifier=q_name, internal_ignore=ignore_flag, entry=getattr(feature, 'original_entry_id', entry_id), rule=rule_id, target=f_type)
+                        res = self.feature_result(record, feature, msg, level=level, qualifier=q_name, entry=getattr(feature, 'original_entry_id', entry_id), rule=rule_id, target=f_type)
                         results.append(res)
                         
         return results
@@ -555,7 +553,7 @@ class ANN_DICT_VALIDATOR(BaseRule):
             q1 = rule.get("qualifier_1")
             q2 = rule.get("qualifier_2")
             if q1 in feature.qualifiers and q2 in feature.qualifiers:
-                res = self.feature_result(record, feature, rule.get("message"), level=rule.get("level", "error").lower(), qualifier=q1, internal_ignore=rule.get("internal_ignore", True), entry=getattr(feature, 'original_entry_id', entry_id), rule=rule.get("rule_id", "ANN3150"), target=f_type)
+                res = self.feature_result(record, feature, rule.get("message"), level=rule.get("level", "error").lower(), qualifier=q1, entry=getattr(feature, 'original_entry_id', entry_id), rule=rule.get("rule_id", "ANN3150"), target=f_type)
                 results.append(res)
 
         # =====================================================================
@@ -568,11 +566,11 @@ class ANN_DICT_VALIDATOR(BaseRule):
             if q_present in feature.qualifiers:
                 if isinstance(q_required, list):
                     if not any(req in feature.qualifiers for req in q_required):
-                        res = self.feature_result(record, feature, rule.get("message"), level=rule.get("level", "error").lower(), qualifier=q_present, internal_ignore=rule.get("internal_ignore", True), entry=getattr(feature, 'original_entry_id', entry_id), rule=rule.get("rule_id", "ANN3110"), target=f_type)
+                        res = self.feature_result(record, feature, rule.get("message"), level=rule.get("level", "error").lower(), qualifier=q_present, entry=getattr(feature, 'original_entry_id', entry_id), rule=rule.get("rule_id", "ANN3110"), target=f_type)
                         results.append(res)
                 else:
                     if q_required not in feature.qualifiers:
-                        res = self.feature_result(record, feature, rule.get("message"), level=rule.get("level", "error").lower(), qualifier=q_present, internal_ignore=rule.get("internal_ignore", True), entry=getattr(feature, 'original_entry_id', entry_id), rule=rule.get("rule_id", "ANN3110"), target=f_type)
+                        res = self.feature_result(record, feature, rule.get("message"), level=rule.get("level", "error").lower(), qualifier=q_present, entry=getattr(feature, 'original_entry_id', entry_id), rule=rule.get("rule_id", "ANN3110"), target=f_type)
                         results.append(res)
                         
         # =====================================================================
@@ -585,7 +583,7 @@ class ANN_DICT_VALIDATOR(BaseRule):
             
             if q1 in feature.qualifiers and q2 in feature.qualifiers:
                 if any(str(val) == v1 for val in feature.qualifiers[q1]):
-                    res = self.feature_result(record, feature, rule.get("message"), level=rule.get("level", "error").lower(), qualifier=q2, internal_ignore=rule.get("internal_ignore", True), entry=getattr(feature, 'original_entry_id', entry_id), rule=rule.get("rule_id", "ANN3160"), target=f_type)
+                    res = self.feature_result(record, feature, rule.get("message"), level=rule.get("level", "error").lower(), qualifier=q2, entry=getattr(feature, 'original_entry_id', entry_id), rule=rule.get("rule_id", "ANN3160"), target=f_type)
                     results.append(res)
 
         # =====================================================================
@@ -607,7 +605,7 @@ class ANN_DICT_VALIDATOR(BaseRule):
                             is_missing = True
                             
                     if is_missing:
-                        res = self.feature_result(record, feature, rule.get("message"), level=rule.get("level", "error").lower(), qualifier=q1, internal_ignore=rule.get("internal_ignore", True), entry=getattr(feature, 'original_entry_id', entry_id), rule=rule.get("rule_id", "ANN3165"), target=f_type)
+                        res = self.feature_result(record, feature, rule.get("message"), level=rule.get("level", "error").lower(), qualifier=q1, entry=getattr(feature, 'original_entry_id', entry_id), rule=rule.get("rule_id", "ANN3165"), target=f_type)
                         results.append(res)
 
         return results

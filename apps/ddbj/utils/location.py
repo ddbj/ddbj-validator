@@ -1,6 +1,28 @@
 from Bio.SeqFeature import CompoundLocation
 
 
+def remote_accessions(location):
+    """location の part のうち、他の entry（remote location。`AB000001.1:1..30`）を指すものの
+    accession.version を、書いた順・重複なしで返す。無ければ空リスト。
+
+    parser は remote の part に Biopython の `ref`（accession.version）を付ける。
+    remote の part の座標は引用先の配列の座標で、この entry の配列の座標ではない。
+    """
+    if location is None:
+        return []
+    refs = []
+    for part in getattr(location, "parts", [location]):
+        ref = getattr(part, "ref", None)
+        if ref and ref not in refs:
+            refs.append(ref)
+    return refs
+
+
+def has_remote_part(location):
+    """location に他の entry を指す part（remote location）があるか。"""
+    return bool(remote_accessions(location))
+
+
 def is_origin_junction(part_a, part_b, seq_len):
     """parts 上で隣り合う 2 part の継ぎ目が、circular 配列の origin（全長 L → 1）を跨ぐか。
 
@@ -54,6 +76,12 @@ def get_introns_from_join(feature, seq_len=None):
         exon2 = parts[i+1]
 
         if is_origin_junction(exon1, exon2, seq_len):
+            continue
+
+        # 片側が他の entry を指す part（remote location）の継ぎ目は intron にしない。
+        # 引用先の座標はこの entry の配列の座標ではないので、長さも位置も意味が無い
+        # （以前はありもしない intron を作り、AXS6810 / AXS6820 / ANN6840 が誤って出ていた）
+        if getattr(exon1, "ref", None) or getattr(exon2, "ref", None):
             continue
 
         intron_start = exon1.end

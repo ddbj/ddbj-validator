@@ -5,7 +5,7 @@ from common.rules.base import BaseRule
 from Bio.SeqFeature import CompoundLocation, BeforePosition, AfterPosition
 from Bio.Data import CodonTable
 from Bio.Seq import Seq
-from apps.ddbj.utils.location import get_introns_from_join, get_feature_positions
+from apps.ddbj.utils.location import get_introns_from_join, get_feature_positions, has_remote_part
 from apps.ddbj.utils.features import is_pseudogene
 from apps.ddbj.db_metadata import get_expected_transl_table
 from apps.ddbj.parser import _parse_location_string
@@ -94,6 +94,7 @@ _PLATFORM_REGEX_RULES = [
 
 class AXS2080(BaseRule):
     rule_id = "AXS2080"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "JP0039"
     target = "source"
     description = "The source feature location exceeds the sequence length."
@@ -124,6 +125,7 @@ class AXS2080(BaseRule):
 
 class AXS2090(BaseRule):
     rule_id = "AXS2090"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "JP1034"
     target = "location"
     description = "Location is out of the sequence range."
@@ -159,6 +161,7 @@ class AXS2090(BaseRule):
 
 class AXS5090(BaseRule):
     rule_id = "AXS5090"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "JP0045"
     target = "sequence"
     description = "Sequences annotated as gap or assembly_gap must consist entirely of 'N'."
@@ -350,6 +353,10 @@ class AXS6810(BaseRule):
         for feature in self.get_features(record, "intron"):
             if not feature.location:
                 continue
+            # 他の entry を指す part（remote location）は配列を取り出せない（extract が例外を出し、
+            # この entry の検査がまとめて抜けていた）。引用先は ANN2140 で手で確かめてもらう
+            if has_remote_part(feature.location):
+                continue
 
             seq = feature.location.extract(record.seq).upper()
             seq_str = str(seq)
@@ -411,6 +418,9 @@ class AXS6820(BaseRule):
 
         for feature in self.get_features(record, "intron"):
             if not feature.location:
+                continue
+            # 他の entry を指す part（remote location）は配列を取り出せないので見ない（ANN2140）
+            if has_remote_part(feature.location):
                 continue
 
             length = len(feature.location)
@@ -740,6 +750,7 @@ def find_sublist(parent, child):
 
 class CDS_TRANSL_EXCEPT_VALIDATOR(BaseRule):
     rule_id = "CDS_TRANSL_EXCEPT_MASTER"
+    non_ignorable_ids = frozenset({"ANN6090"})  # 表の Internal ignore: false（公開を止める error）
     target = "CDS"
     description = "Validate transl_except and codon_start in CDS features."
     requires_rdb = False

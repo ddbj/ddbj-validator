@@ -7,7 +7,7 @@ from common.rules.base import BaseRule
 from apps.ddbj.rules.division_datatype import get_active_divisions
 from apps.ddbj.autofix.format import _VALID_METHOD_PATTERN, _FIX_METHOD_PATTERN
 from collections import defaultdict
-from apps.ddbj.utils.location import get_introns_from_join, crosses_origin, is_origin_junction
+from apps.ddbj.utils.location import get_introns_from_join, crosses_origin, is_origin_junction, remote_accessions
 from apps.ddbj.utils.features import is_pseudogene
 from common.features import get_main_source, is_explicit_main_source
 from apps.ddbj.utils.locus_tag import locus_tag_prefix, split_locus_tag
@@ -123,6 +123,7 @@ def _organism_candidates_for(rule, record, context):
 
 class ANN0160(BaseRule):
     rule_id = "ANN0160"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "JP0022"
     target = "file"
     description = "Invalid entry name."
@@ -703,6 +704,7 @@ class ANN0410(BaseRule):
 
 class ANN0420(BaseRule):
     rule_id = "ANN0420"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "BLP0002"
     target = "DBLINK"
     description = "BioProject accession is not found in the BioProject database."
@@ -723,6 +725,7 @@ class ANN0420(BaseRule):
 
 class ANN0425(BaseRule):
     rule_id = "ANN0425"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "BLP0002_STATUS"
     target = "DBLINK"
     description = "BioProject accession is cancelled/permanently suppressed/withdrawn in the BioProject database."
@@ -817,6 +820,7 @@ class ANN0440(BaseRule):
 
 class ANN0445(BaseRule):
     rule_id = "ANN0445"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "BS_R0070"
     target = "DBLINK"
     description = "BioProject is an Umbrella project, not a primary data type of BioProject. Please provide the accession of the correct primary data BioProject or create a new BioProject, if necessary."
@@ -857,6 +861,7 @@ class ANN0450(BaseRule):
 
 class ANN0460(BaseRule):
     rule_id = "ANN0460"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "BLP0006"
     target = "DBLINK"
     description = "BioSample accession not found in the BioSample database."
@@ -923,6 +928,7 @@ class ANN0461(BaseRule):
 
 class ANN0462(BaseRule):
     rule_id = "ANN0462"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "V200"
     target = "DBLINK"
     description = "Multiple BioSample accessions are permitted only for TSA/TLS/EST entries."
@@ -958,6 +964,7 @@ class ANN0462(BaseRule):
 
 class ANN0464(BaseRule):
     rule_id = "ANN0464"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = ""
     target = "DBLINK"
     description = "BioSample accession is cancelled/permanently suppressed/withdrawn in the BioSample database."
@@ -999,6 +1006,7 @@ class ANN0470(BaseRule):
 
 class ANN0480(BaseRule):
     rule_id = "ANN0480"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "CMC0200"
     target = "DBLINK"
     description = "DRR accession not found in the DRA database."
@@ -1018,6 +1026,7 @@ class ANN0480(BaseRule):
 
 class ANN0485(BaseRule):
     rule_id = "ANN0485"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = ""
     target = "DBLINK"
     description = "DRR accession is cancelled/permanently suppressed/withdrawn in the DRA database."
@@ -1192,6 +1201,7 @@ class ANN0820(BaseRule):
 
 class ANN0830(BaseRule):
     rule_id = "ANN0830"
+    non_ignorable_ids = frozenset({"ANN0830", "ANN0870", "ANN0880"})  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "JP0154, JP0156, JP0157, JP0158, JP0159, JP0161"
     target = "ST_COMMENT"
     description = "Invalid ST_COMMENT qualifier value."
@@ -1249,6 +1259,7 @@ class ANN0830(BaseRule):
                 
 class ANN0940(BaseRule):
     rule_id = "ANN0940"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "JP1029, ANN4029"
     target = "REFERENCE"
     description = 'The REFERENCE status "Published Only in Database" is not allowed for TPA.'
@@ -1291,6 +1302,7 @@ def _common_source_has_organism(ann_lines):
 
 class ANN1010(BaseRule):
     rule_id = "ANN1010"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "BLP0009"
     target = "source"
     description = "Missing organism."
@@ -2189,6 +2201,7 @@ class ANN1600(BaseRule):
 
 class ANN1620(BaseRule):
     rule_id = "ANN1620"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "JP0053"
     target = "mol_type"
     description = "All source features must have the same 'mol_type' value."
@@ -2668,6 +2681,7 @@ class ANN1830(BaseRule):
         
 class ANN2010(BaseRule):
     rule_id = "ANN2010"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "JP0025"
     target = "file"
     description = "Location is missing."
@@ -2737,6 +2751,7 @@ class ANN2010(BaseRule):
 
 class ANN2030(BaseRule):
     rule_id = "ANN2030"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "JP0123"
     target = "location"
     description = "Invalid character(s) in the location value."
@@ -2811,6 +2826,38 @@ class ANN2130(BaseRule):
                 length = len(feature.location)
                 msg = f"{self.description} (Length: {length} bp)"
                 results.append(self.feature_result(record, feature, msg, level="warning"))
+        return results
+
+
+class ANN2140(BaseRule):
+    rule_id = "ANN2140"
+    alternate_id = ""
+    target = "location"
+    # location が他の entry の accession.version を指している（remote location）ことを知らせる。
+    # validator は形（ANN2020: accession.version が必要）だけを見て、引用先の有無・範囲・翻訳は見ない。
+    # 2017 年以降新規では来ておらず年に 0〜1 件なので、自動で検査せずキュレータが手で確かめる。
+    # 件数が少ないぶん見落としやすいので、印として WARNING を出す（2026-12-18）。
+    # operon の引用は ANN4010（ERROR）が出すので対象外（二重にしない）。
+    description = ("The location refers to another entry. The validator does not check the "
+                   "referred entry; please check that it exists and that the range and the "
+                   "translation are correct.")
+    requires_rdb = False
+
+    def validate(self, record, context):
+        results = []
+        if record.id == "COMMON":
+            return results
+        for feature in self.get_features(record):
+            if feature.type == "operon":
+                continue
+            accessions = remote_accessions(feature.location)
+            if not accessions:
+                continue
+            msg = (f"The location refers to another entry ({', '.join(accessions)}). "
+                   "The validator does not check the referred entry; please check that it "
+                   "exists and that the range and the translation are correct.")
+            results.append(self.feature_result(record, feature, msg, level="warning",
+                           entry=getattr(feature, 'original_entry_id', record.id)))
         return results
 
         
@@ -3879,6 +3926,7 @@ class ANN2625(BaseRule):
         
 class ANN2660(BaseRule):
     rule_id = "ANN2660"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "JP0026"
     target = "feature"
     description = "[#FEATURE NAME] feature cannot be used."
@@ -3897,6 +3945,7 @@ class ANN2660(BaseRule):
 
 class ANN2661(BaseRule):
     rule_id = "ANN2661"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "JP0026"
     target = "feature"
     description = "[#FEATURE NAME] feature is not defined."
@@ -4233,6 +4282,7 @@ class ANN3020(BaseRule):
 
 class ANN3021(BaseRule):
     rule_id = "ANN3021"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "JP0167"
     target = "qualifier"
     description = "[#QUALIFIER NAME] qualifier is not defined."
@@ -5615,6 +5665,7 @@ class OPERON_MASTER_VALIDATOR(BaseRule):
     対象ルール: ANN4010, ANN4020, ANN4030, ANN4040, ANN4050, ANN4060
     """
     rule_id = "ANN40X0"
+    non_ignorable_ids = frozenset({"ANN4010"})  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "OPERON_MASTER"
     target = "operon"
     description = "Master validation for operon features and qualifiers."

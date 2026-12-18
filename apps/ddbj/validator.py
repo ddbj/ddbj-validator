@@ -82,6 +82,7 @@ class Validator:
             ANN2100(), # [WARNING] Adjacent locations should be merged
             #ANN2110(), # [WARNING] Overlapping location intervals
             ANN2130(), # [WARNING] The unsure feature location exceeds 10 bases
+            ANN2140(), # [WARNING] The location refers to another entry (remote location)
 
             # 【フェーズ7】マルチファイル・サブミッション全体チェック
             ANN2510(), # [ERROR] Duplicate locus tag prefix
