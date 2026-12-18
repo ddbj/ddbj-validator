@@ -105,7 +105,7 @@ class Validator:
             ANN0832(), # [WARNING] Organism name should not appear in /product
             ANN0834(), # [WARNING] Organism name should not appear in /strain or /isolate
             ANN0940(), # [ERROR] The REFERENCE status "Published Only in Database" is not allowed for TPA
-            ANN1110(), # [WARNING] The strain matches an institution code
+            # ANN1110（strain / isolate が機関コードに一致）は deprecated（2026-12-17）のため登録しない
             ANN1240(), # [ERROR] Future collection date is not allowed
             ANN1275(), # [WARNING] Values provided for 'lat_lon' and 'geo_loc_name' contradict each other
             ANN1250(), # [WARNING] Invalid country. Not in the country list

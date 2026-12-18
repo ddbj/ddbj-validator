@@ -1522,6 +1522,8 @@ class ANN1100(BaseRule):
         
                         
 class ANN1110(BaseRule):
+    # **deprecated**（2026-12-17。validator に登録しない）。クラスは rule 表・参照のために残す。
+    deprecated = True
     rule_id = "ANN1110"
     alternate_id = "JK"
     target = "strain, isolate"
