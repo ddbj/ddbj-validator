@@ -206,13 +206,14 @@ class Validator:
             AXS6085(), # [WARNING] The length of the complete CDS is not a multiple of 3.
             AXS6087(), # [ERROR] Unnecessary exception: The conceptual translation perfectly matches the annotated translation
             ANN6400(), # [ERROR] The strand of the 'transl_except' location mismatch with the CDS feature.
-            ANN6520(), # [WARNING] A transl_table qualifier is required for a CDS feature
+            ANN6520(), # [ERROR] A transl_table qualifier is required for a CDS feature
             ANN6840(), # [WARNING] CDS/mRNA intron is less than 10 bp
             AXS6810(), # [WARNING] Non-canonical splice sites: GT-AG rule violation
             AXS6820(), # [WARNING] Introns (3, 6 or 9 bp) consist entirely of stop codons
             
             CDS_TRANSLATION_VALIDATOR(), # [ERROR/WARNING] Checks untranslatable codons, start/stop codons, internal stops
             CDS_TRANSL_EXCEPT_VALIDATOR(), # [ERROR/WARNING] Checks transl_except format, boundaries, and necessity
+            ANN6465(), # [ERROR] A codon_start qualifier is required for a CDS feature (5' complete → autofix 1)
         ]
         
         for rule in available_rules:

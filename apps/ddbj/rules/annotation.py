@@ -5511,7 +5511,9 @@ class ANN6520(BaseRule):
         results = []
         table_id = get_expected_transl_table(record, context.tax_data)
 
-        if table_id in (0, 1):
+        # 期待値が分からない（0）ときだけ対象外（ANN1050 が skip の warning を出す）。
+        # 期待値 1 も必須（2026-12-18）。以前は登録システム側で 1 が自動で付くため対象外にしていた。
+        if table_id == 0:
             return results
 
         for feature in self.get_features(record, "CDS"):

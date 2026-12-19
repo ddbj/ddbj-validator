@@ -21,6 +21,7 @@ seq1	source	1..120	organism	Mus musculus
 	assembly_gap	51..70	estimated_length	known
 			gap_type	within scaffold
 	CDS	41..>50	transl_table	1
+			codon_start	1
 			product	hypothetical protein
 			note	ANN5270 fail (assembly_gap partially overlaps with CDS)
 seq2	source	1..120	organism	Mus musculus
@@ -37,6 +38,7 @@ seq3	source	1..120	organism	Mus musculus
 	assembly_gap	51..70	estimated_length	known
 			gap_type	within scaffold
 	CDS	31..90	transl_table	1
+			codon_start	1
 			product	hypothetical protein
 			note	ANN5270 fail (assembly_gap is fully inside CDS)
 seq4	source	1..120	organism	Mus musculus
@@ -46,6 +48,7 @@ seq4	source	1..120	organism	Mus musculus
 	assembly_gap	51..70	estimated_length	known
 			gap_type	within scaffold
 	CDS	join(31..50,71..90)	transl_table	1
+			codon_start	1
 			product	hypothetical protein
 			note	ANN5270 pass (No overlap, gap is safely between exons)
 seq5	source	1..120	organism	Mus musculus

@@ -211,9 +211,7 @@ def propose_transl_table_fixes(records, tax_data, ann_path):
         for feature in get_features(record, "CDS"):
             if "transl_table" not in feature.qualifiers:
 
-                # 期待値が 1 (標準表) の場合は、システムのデフォルトで処理されるため Autofix の提案をスキップする
-                if table_id == 1:
-                    continue
+                # 期待値 1（標準表）も追加する（2026-12-18、transl_table の必須化。ANN6520 と揃える）
 
                 # pseudogene は翻訳されないため transl_table は不要（ANN6520 も要求しない）
                 if is_pseudogene(feature):

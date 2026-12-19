@@ -41,11 +41,13 @@ seq5	source	1..120	organism	Escherichia coli
 seq6	source	1..120	organism	Escherichia coli
 			mol_type	genomic DNA
 	CDS	10..>120	transl_table	11
+			codon_start	1
 			note	ANN4240 fail
 seq7	source	1..300	organism	Escherichia coli
 			mol_type	genomic DNA
 	gap	101..200	estimated_length	100
 	CDS	10..>100	transl_table	11
+			codon_start	1
 			note	ANN4240 fail
 	CDS	<201..290	transl_table	11
 			codon_start	2
