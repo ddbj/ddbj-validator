@@ -10,6 +10,7 @@ _NO_NAME = "(no entry name)"
 
 class ENTRY_CONSISTENCY_VALIDATOR(BaseRule):
     rule_id = "ENTRY_CONSISTENCY_MASTER"
+    non_ignorable_ids = frozenset({"AXS0060", "AXS0070", "ANN0120", "SEQ0110"})  # 表の Internal ignore: false（公開を止める error）
     target = "file"
     description = "Check consistency of entry names, counts, and order between FASTA and ANN files"
     requires_rdb = False

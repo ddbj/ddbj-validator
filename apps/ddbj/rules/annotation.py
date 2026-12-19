@@ -7,8 +7,9 @@ from common.rules.base import BaseRule
 from apps.ddbj.rules.division_datatype import get_active_divisions
 from apps.ddbj.autofix.format import _VALID_METHOD_PATTERN, _FIX_METHOD_PATTERN
 from collections import defaultdict
-from apps.ddbj.utils.location import get_introns_from_join, crosses_origin, is_origin_junction
+from apps.ddbj.utils.location import get_introns_from_join, crosses_origin, is_origin_junction, remote_accessions
 from apps.ddbj.utils.features import is_pseudogene
+from common.features import get_main_source, is_explicit_main_source
 from apps.ddbj.utils.locus_tag import locus_tag_prefix, split_locus_tag
 from common.jst import today as jst_today
 from common.db_taxonomy import get_expected_transl_table, tax_rank_invalid
@@ -122,6 +123,7 @@ def _organism_candidates_for(rule, record, context):
 
 class ANN0160(BaseRule):
     rule_id = "ANN0160"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "JP0022"
     target = "file"
     description = "Invalid entry name."
@@ -702,6 +704,7 @@ class ANN0410(BaseRule):
 
 class ANN0420(BaseRule):
     rule_id = "ANN0420"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "BLP0002"
     target = "DBLINK"
     description = "BioProject accession is not found in the BioProject database."
@@ -722,6 +725,7 @@ class ANN0420(BaseRule):
 
 class ANN0425(BaseRule):
     rule_id = "ANN0425"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "BLP0002_STATUS"
     target = "DBLINK"
     description = "BioProject accession is cancelled/permanently suppressed/withdrawn in the BioProject database."
@@ -816,6 +820,7 @@ class ANN0440(BaseRule):
 
 class ANN0445(BaseRule):
     rule_id = "ANN0445"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "BS_R0070"
     target = "DBLINK"
     description = "BioProject is an Umbrella project, not a primary data type of BioProject. Please provide the accession of the correct primary data BioProject or create a new BioProject, if necessary."
@@ -856,6 +861,7 @@ class ANN0450(BaseRule):
 
 class ANN0460(BaseRule):
     rule_id = "ANN0460"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "BLP0006"
     target = "DBLINK"
     description = "BioSample accession not found in the BioSample database."
@@ -922,6 +928,7 @@ class ANN0461(BaseRule):
 
 class ANN0462(BaseRule):
     rule_id = "ANN0462"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "V200"
     target = "DBLINK"
     description = "Multiple BioSample accessions are permitted only for TSA/TLS/EST entries."
@@ -957,6 +964,7 @@ class ANN0462(BaseRule):
 
 class ANN0464(BaseRule):
     rule_id = "ANN0464"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = ""
     target = "DBLINK"
     description = "BioSample accession is cancelled/permanently suppressed/withdrawn in the BioSample database."
@@ -998,6 +1006,7 @@ class ANN0470(BaseRule):
 
 class ANN0480(BaseRule):
     rule_id = "ANN0480"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "CMC0200"
     target = "DBLINK"
     description = "DRR accession not found in the DRA database."
@@ -1017,6 +1026,7 @@ class ANN0480(BaseRule):
 
 class ANN0485(BaseRule):
     rule_id = "ANN0485"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = ""
     target = "DBLINK"
     description = "DRR accession is cancelled/permanently suppressed/withdrawn in the DRA database."
@@ -1191,6 +1201,7 @@ class ANN0820(BaseRule):
 
 class ANN0830(BaseRule):
     rule_id = "ANN0830"
+    non_ignorable_ids = frozenset({"ANN0830", "ANN0870", "ANN0880"})  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "JP0154, JP0156, JP0157, JP0158, JP0159, JP0161"
     target = "ST_COMMENT"
     description = "Invalid ST_COMMENT qualifier value."
@@ -1248,6 +1259,7 @@ class ANN0830(BaseRule):
                 
 class ANN0940(BaseRule):
     rule_id = "ANN0940"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "JP1029, ANN4029"
     target = "REFERENCE"
     description = 'The REFERENCE status "Published Only in Database" is not allowed for TPA.'
@@ -1290,6 +1302,7 @@ def _common_source_has_organism(ann_lines):
 
 class ANN1010(BaseRule):
     rule_id = "ANN1010"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "BLP0009"
     target = "source"
     description = "Missing organism."
@@ -1367,10 +1380,11 @@ class ANN1050(BaseRule):
         organelle = ""
 
         if table_id == 0:
-            for feature in self.get_features(record, "source"):
-                org_name = feature.qualifiers.get("organism", [""])[0]
-                organelle = feature.qualifiers.get("organelle", [""])[0]
-                break
+            # 期待値は main source（/focus・/transgenic → 全長 → 最初）から決まる
+            main_src, _how = get_main_source(record)
+            if main_src is not None:
+                org_name = main_src.qualifiers.get("organism", [""])[0]
+                organelle = main_src.qualifiers.get("organelle", [""])[0]
 
         for feature in self.get_features(record, "CDS"):
             if table_id == 0:
@@ -1520,6 +1534,8 @@ class ANN1100(BaseRule):
         
                         
 class ANN1110(BaseRule):
+    # **deprecated**（2026-12-17。validator に登録しない）。クラスは rule 表・参照のために残す。
+    deprecated = True
     rule_id = "ANN1110"
     alternate_id = "JK"
     target = "strain, isolate"
@@ -2135,20 +2151,17 @@ class ANN1580(BaseRule):
         if seq_length == 0:
             return results
 
-        source_features = self.get_features(record, "source")
-        
-        # location が None になっているフィーチャー（パースエラー等）を事前に除外
-        valid_sources = [f for f in source_features if f.location is not None]
-        
-        # 有効な source が一つも残らなかった場合はスキップ
-        if not valid_sources:
+        # main source = /focus・/transgenic → 全長と一致 → 最初（common.features.get_main_source）
+        main_source, how = get_main_source(record)
+        if main_source is None or main_source.location is None:
+            return results
+        # 全長と一致する source が無く最初の source を main にした場合は ANN1600 が出す
+        if how == "first":
             return results
 
-        main_source = max(valid_sources, key=lambda f: len(f.location))
-        
         start = int(main_source.location.start)
         end = int(main_source.location.end)
-        
+
         orig_loc = getattr(main_source, 'original_location', "")
         loc_str = str(main_source.location)
         is_partial = "<" in orig_loc or ">" in orig_loc or "<" in loc_str or ">" in loc_str
@@ -2158,14 +2171,37 @@ class ANN1580(BaseRule):
             if is_partial:
                 msg += ", contains partial operator"
             msg += ")"
-            
+
             results.append(self.feature_result(record, main_source, msg, level="error"))
 
         return results
 
 
+class ANN1600(BaseRule):
+    """/focus・/transgenic が無く、全長と一致する source も無い（現行 FFmaker:
+    "no source has full length location. use first source."）。最初の source を main にする。
+    level は error（internal ignore 可。2026-12-15 決定）。"""
+    rule_id = "ANN1600"
+    alternate_id = "FFmaker"
+    target = "source"
+    description = "No source feature covers the entire sequence; the first source feature is used as the main source."
+    requires_rdb = False
+    is_file_level = False
+
+    def validate(self, record, context):
+        if record.id == "COMMON" or len(record.seq) == 0:
+            return []
+        main_source, how = get_main_source(record)
+        if main_source is None or how != "first":
+            return []
+        loc = getattr(main_source, "original_location", "") or str(main_source.location)
+        msg = f"{self.description} (Sequence length: {len(record.seq)}, First source location: {loc})"
+        return [self.feature_result(record, main_source, msg, level="error")]
+
+
 class ANN1620(BaseRule):
     rule_id = "ANN1620"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "JP0053"
     target = "mol_type"
     description = "All source features must have the same 'mol_type' value."
@@ -2208,6 +2244,180 @@ class ANN1620(BaseRule):
         return results
         
                         
+
+# =====================================================================
+# 複数 source（main source）の検査（現行 TSUNAMI / FFmaker / jParser JP0054-JP0060 に合わせる。2026-12-15）
+# main source の決め方は common.features.get_main_source。/organism の比較は ann に書いた値（前後空白除く）。
+# =====================================================================
+def _source_organisms(sources):
+    """source に書いてある /organism の値の集合（空は除く）。"""
+    return {v.strip() for f in sources for v in f.qualifiers.get("organism", []) if v.strip()}
+
+
+class ANN1725(BaseRule):
+    rule_id = "ANN1725"
+    alternate_id = "JP0056"
+    target = "source"
+    description = "The focus and transgenic qualifiers are not allowed when the entry has only one source feature."
+    requires_rdb = False
+
+    def validate(self, record, context):
+        if record.id == "COMMON":
+            return []
+        sources = self.get_features(record, "source")
+        if len(sources) != 1:
+            return []
+        f = sources[0]
+        return [self.feature_result(record, f, f"{self.description} (Found: /{q})", level="error", qualifier=q)
+                for q in ("focus", "transgenic") if q in f.qualifiers]
+
+
+class ANN1730(BaseRule):
+    rule_id = "ANN1730"
+    alternate_id = "JP0054"
+    target = "source"
+    description = "A focus or transgenic qualifier is required when the source features have different organism names."
+    requires_rdb = False
+
+    def validate(self, record, context):
+        if record.id == "COMMON":
+            return []
+        sources = self.get_features(record, "source")
+        if len(sources) < 2 or any(is_explicit_main_source(f) for f in sources):
+            return []
+        orgs = _source_organisms(sources)
+        if len(orgs) < 2:
+            return []
+        found = "', '".join(sorted(orgs))
+        return [self.feature_result(record, sources[0], f"{self.description} (Found: '{found}')", level="error", qualifier="organism")]
+
+
+class ANN1735(BaseRule):
+    rule_id = "ANN1735"
+    alternate_id = "JP0054"
+    target = "source"
+    description = "More than one source feature has the focus qualifier."
+    requires_rdb = False
+    # 1 つの source の中の重複は ANN3190（definitions.json）
+
+    def validate(self, record, context):
+        if record.id == "COMMON":
+            return []
+        focus_sources = [f for f in self.get_features(record, "source") if "focus" in f.qualifiers]
+        if len(focus_sources) < 2:
+            return []
+        msg = f"{self.description} (Found: {len(focus_sources)} source features)"
+        return [self.feature_result(record, f, msg, level="error", qualifier="focus") for f in focus_sources[1:]]
+
+
+class ANN1740(BaseRule):
+    rule_id = "ANN1740"
+    alternate_id = "JP0058"
+    target = "source"
+    description = "The focus qualifier is not allowed when all source features have the same organism name."
+    requires_rdb = False
+
+    def validate(self, record, context):
+        if record.id == "COMMON":
+            return []
+        sources = self.get_features(record, "source")
+        if len(sources) < 2:
+            return []
+        orgs = _source_organisms(sources)
+        if len(orgs) != 1:
+            return []
+        org = next(iter(orgs))
+        return [self.feature_result(record, f, f"{self.description} (Found: '{org}')", level="error", qualifier="focus")
+                for f in sources if "focus" in f.qualifiers]
+
+
+class ANN1745(BaseRule):
+    rule_id = "ANN1745"
+    alternate_id = "FFmaker"
+    target = "source"
+    description = "The focus and transgenic qualifiers cannot be used together in the same entry."
+    requires_rdb = False
+    # 同じ source の中の併用は ANN3150（definitions.json）。ここは別々の source にある場合だけ
+
+    def validate(self, record, context):
+        if record.id == "COMMON":
+            return []
+        sources = self.get_features(record, "source")
+        focus = [f for f in sources if "focus" in f.qualifiers]
+        transgenic = [f for f in sources if "transgenic" in f.qualifiers]
+        if not focus or not transgenic:
+            return []
+        if all(f is t for f in focus for t in transgenic):
+            return []
+        return [self.feature_result(record, f, self.description, level="error", qualifier="transgenic")
+                for f in transgenic if any(f is not g for g in focus)]
+
+
+class ANN1750(BaseRule):
+    rule_id = "ANN1750"
+    alternate_id = "JP0059"
+    target = "source"
+    description = "More than one source feature has the transgenic qualifier."
+    requires_rdb = False
+    # 1 つの source の中の重複は ANN3190（definitions.json）
+
+    def validate(self, record, context):
+        if record.id == "COMMON":
+            return []
+        tg_sources = [f for f in self.get_features(record, "source") if "transgenic" in f.qualifiers]
+        if len(tg_sources) < 2:
+            return []
+        msg = f"{self.description} (Found: {len(tg_sources)} source features)"
+        return [self.feature_result(record, f, msg, level="error", qualifier="transgenic") for f in tg_sources[1:]]
+
+
+class ANN1760(BaseRule):
+    rule_id = "ANN1760"
+    alternate_id = "JP0060"
+    target = "source"
+    description = "The transgenic qualifier is restricted to SYN division entries."
+    requires_rdb = False
+
+    def validate(self, record, context):
+        if record.id == "COMMON":
+            return []
+        tg_sources = [f for f in self.get_features(record, "source") if "transgenic" in f.qualifiers]
+        if not tg_sources:
+            return []
+        # division は ann の DIVISION か、main source の organism の Taxonomy division
+        ann_divs = set(getattr(context, "active_divisions", set()) or set())
+        tax_div = ""
+        main_src, _how = get_main_source(record)
+        if main_src is not None:
+            org = main_src.qualifiers.get("organism", [""])[0].strip()
+            tax_div = str((context.tax_data or {}).get(org, {}).get("division", "") or "").strip().upper()
+        if "SYN" in ann_divs or tax_div == "SYN":
+            return []
+        divs = sorted(ann_divs | ({tax_div} if tax_div else set()))
+        if not divs:
+            # division が分からない（ann に DIVISION が無く、Taxonomy も引けない）ときは判定しない
+            return []
+        msg = f"{self.description} (Found: division {', '.join(divs)})"
+        return [self.feature_result(record, f, msg, level="error", qualifier="transgenic") for f in tg_sources]
+
+
+class ANN1765(BaseRule):
+    rule_id = "ANN1765"
+    alternate_id = ""
+    target = "source"
+    description = "More than one source feature is not allowed in CON entries."
+    requires_rdb = False
+    # validator は CONTIG から配列を組まないため CON の main source（全長）を決められない。CON の複数 source は禁止（2026-12-15）
+
+    def validate(self, record, context):
+        if record.id == "COMMON" or not getattr(context, "is_con", False):
+            return []
+        sources = self.get_features(record, "source")
+        if len(sources) < 2:
+            return []
+        msg = f"{self.description} (Found: {len(sources)} source features)"
+        return [self.feature_result(record, f, msg, level="error") for f in sources[1:]]
+
 class ANN1625(BaseRule):
     rule_id = "ANN1625"
     alternate_id = None
@@ -2471,6 +2681,7 @@ class ANN1830(BaseRule):
         
 class ANN2010(BaseRule):
     rule_id = "ANN2010"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "JP0025"
     target = "file"
     description = "Location is missing."
@@ -2540,6 +2751,7 @@ class ANN2010(BaseRule):
 
 class ANN2030(BaseRule):
     rule_id = "ANN2030"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "JP0123"
     target = "location"
     description = "Invalid character(s) in the location value."
@@ -2614,6 +2826,38 @@ class ANN2130(BaseRule):
                 length = len(feature.location)
                 msg = f"{self.description} (Length: {length} bp)"
                 results.append(self.feature_result(record, feature, msg, level="warning"))
+        return results
+
+
+class ANN2140(BaseRule):
+    rule_id = "ANN2140"
+    alternate_id = ""
+    target = "location"
+    # location が他の entry の accession.version を指している（remote location）ことを知らせる。
+    # validator は形（ANN2020: accession.version が必要）だけを見て、引用先の有無・範囲・翻訳は見ない。
+    # 2017 年以降新規では来ておらず年に 0〜1 件なので、自動で検査せずキュレータが手で確かめる。
+    # 件数が少ないぶん見落としやすいので、印として WARNING を出す（2026-12-18）。
+    # operon の引用は ANN4010（ERROR）が出すので対象外（二重にしない）。
+    description = ("The location refers to another entry. The validator does not check the "
+                   "referred entry; please check that it exists and that the range and the "
+                   "translation are correct.")
+    requires_rdb = False
+
+    def validate(self, record, context):
+        results = []
+        if record.id == "COMMON":
+            return results
+        for feature in self.get_features(record):
+            if feature.type == "operon":
+                continue
+            accessions = remote_accessions(feature.location)
+            if not accessions:
+                continue
+            msg = (f"The location refers to another entry ({', '.join(accessions)}). "
+                   "The validator does not check the referred entry; please check that it "
+                   "exists and that the range and the translation are correct.")
+            results.append(self.feature_result(record, feature, msg, level="warning",
+                           entry=getattr(feature, 'original_entry_id', record.id)))
         return results
 
         
@@ -3682,6 +3926,7 @@ class ANN2625(BaseRule):
         
 class ANN2660(BaseRule):
     rule_id = "ANN2660"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "JP0026"
     target = "feature"
     description = "[#FEATURE NAME] feature cannot be used."
@@ -3700,6 +3945,7 @@ class ANN2660(BaseRule):
 
 class ANN2661(BaseRule):
     rule_id = "ANN2661"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "JP0026"
     target = "feature"
     description = "[#FEATURE NAME] feature is not defined."
@@ -4036,6 +4282,7 @@ class ANN3020(BaseRule):
 
 class ANN3021(BaseRule):
     rule_id = "ANN3021"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "JP0167"
     target = "qualifier"
     description = "[#QUALIFIER NAME] qualifier is not defined."
@@ -5264,7 +5511,9 @@ class ANN6520(BaseRule):
         results = []
         table_id = get_expected_transl_table(record, context.tax_data)
 
-        if table_id in (0, 1):
+        # 期待値が分からない（0）ときだけ対象外（ANN1050 が skip の warning を出す）。
+        # 期待値 1 も必須（2026-12-18）。以前は登録システム側で 1 が自動で付くため対象外にしていた。
+        if table_id == 0:
             return results
 
         for feature in self.get_features(record, "CDS"):
@@ -5331,31 +5580,13 @@ class FF_DEFINITION_VALIDATOR(BaseRule):
         allowed_quals.add("entry")
 
         sources = self.get_features(record, "source")
-        main_source_ids = set()
-        
-        has_explicit_main = False
-        for s in sources:
-            if "focus" in s.qualifiers or "transgenic" in s.qualifiers:
-                main_source_ids.add(id(s))
-                has_explicit_main = True
-                
-        if not has_explicit_main and sources:
-            max_len = -1
-            for s in sources:
-                try:
-                    slen = len(s.location) if s.location else 0
-                except Exception:
-                    slen = 0
-                if slen > max_len:
-                    max_len = slen
-            
-            for s in sources:
-                try:
-                    slen = len(s.location) if s.location else 0
-                except Exception:
-                    slen = 0
-                if slen == max_len:
-                    main_source_ids.add(id(s))
+        # main source（common.features.get_main_source: /focus・/transgenic → 全長 → 最初）。
+        # /focus・/transgenic が複数の source にある場合はどれも main 扱い（重複は ANN1735/ANN1745/ANN1750 が出す）
+        main_source_ids = {id(s) for s in sources if is_explicit_main_source(s)}
+        if not main_source_ids:
+            main_src, _how = get_main_source(record)
+            if main_src is not None:
+                main_source_ids.add(id(main_src))
 
         for feature in self.get_features(record, "source"):
             if "ff_definition" in feature.qualifiers:
@@ -5436,6 +5667,7 @@ class OPERON_MASTER_VALIDATOR(BaseRule):
     対象ルール: ANN4010, ANN4020, ANN4030, ANN4040, ANN4050, ANN4060
     """
     rule_id = "ANN40X0"
+    non_ignorable_ids = frozenset({"ANN4010"})  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "OPERON_MASTER"
     target = "operon"
     description = "Master validation for operon features and qualifiers."

@@ -153,7 +153,7 @@ class ValidatorPipeline(ExternalFetchMixin, BiosampleTsvMixin):
                 details = ", ".join(sorted(list(unique_occurrences)))
                 msg = f"Duplicate locus_tag found across the submission. (Found: '{tag}' in {details})"
                 cross_file_results.append({
-                    "file": "Submission (across files)", "full_path": "", "rule": "ANN2520",
+                    "file": "Submission (across files)", "full_path": "", "rule": "ANN2520", "internal_ignore": True,
                     "level": "ERROR", "entry": "ALL_ENTRIES", "feature_type": "locus_tag", "target": "locus_tag", "message": msg
                 })
                 

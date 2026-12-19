@@ -4648,7 +4648,7 @@
       }
     },
     "line": {
-      "qualifier_type": "metadat  a_field",
+      "qualifier_type": "metadata_field",
       "format_pattern": "^[^\\\\]*$",
       "format_rule": {
         "rule_id": "ANN0186", 
@@ -4970,7 +4970,6 @@
         "rule_id": "ANN3340",
         "alternate_id": "BLP0105",
         "level": "error",
-        "internal_ignore": true,
         "message": "PCR_primers must be written as 'fwd_name: <name>, fwd_seq: <seq>, rev_name: <name>, rev_seq: <seq>' with lower-case sequences and a single space after each colon and comma"
       }
     },
@@ -5024,7 +5023,7 @@
       "format_pattern": "^\\d+$",
       "format_rule": {
         "rule_id": "ANN3320",
-        "alternate_id": "JP0119",
+        "alternate_id": "",
         "level": "warning",
         "message": "The citation qualifier must contain only numbers (0-9)."
       }

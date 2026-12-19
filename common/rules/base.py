@@ -12,7 +12,13 @@ class BaseRule:
     requires_entries = False
     is_file_level = False
     is_submission_level = False   
+    # ignore できる error か（JSON の `external`。TSM は external: false の error で公開を止める）。
+    # 印はルールのクラスに持たせる（2026-12-18）。表（rule catalogue）の Internal ignore 列が
+    # false のものは、自分の rule_id なら `internal_ignore = False`（そのクラスが出す ID はすべて
+    # ignore 不可）、1 クラスで複数の ID を出し一部だけ ignore 不可のときはその ID を
+    # `non_ignorable_ids` に書く。既定は ignore 可。
     internal_ignore = True
+    non_ignorable_ids = frozenset()
     
     def validate(self, record, context):
         """
@@ -128,5 +134,16 @@ class BaseRule:
             "message": message,
             "internal_ignore": self.internal_ignore
         }
+        # ignore できるかはクラスの印だけで決める（呼び出し側からは渡さない）
+        kwargs.pop("internal_ignore", None)
         res.update(kwargs)  # 受け取った任意の追加引数(autofix等)を辞書にマージ
+        res["internal_ignore"] = self.is_ignorable(res["rule"])
         return res
+
+    def is_ignorable(self, rule_id):
+        """この rule_id の結果を ignore できるか。
+
+        クラスの `internal_ignore` が False なら、出す ID はすべて ignore 不可（patent の
+        PAT_SEQUENCE のように 1 クラスで複数の ID を出すものを含む）。True なら、
+        `non_ignorable_ids` に書いた ID だけ ignore 不可。"""
+        return self.internal_ignore and rule_id not in self.non_ignorable_ids

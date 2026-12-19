@@ -5,7 +5,7 @@ from common.rules.base import BaseRule
 from Bio.SeqFeature import CompoundLocation, BeforePosition, AfterPosition
 from Bio.Data import CodonTable
 from Bio.Seq import Seq
-from apps.ddbj.utils.location import get_introns_from_join, get_feature_positions
+from apps.ddbj.utils.location import get_introns_from_join, get_feature_positions, has_remote_part
 from apps.ddbj.utils.features import is_pseudogene
 from apps.ddbj.db_metadata import get_expected_transl_table
 from apps.ddbj.parser import _parse_location_string
@@ -94,6 +94,7 @@ _PLATFORM_REGEX_RULES = [
 
 class AXS2080(BaseRule):
     rule_id = "AXS2080"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "JP0039"
     target = "source"
     description = "The source feature location exceeds the sequence length."
@@ -124,6 +125,7 @@ class AXS2080(BaseRule):
 
 class AXS2090(BaseRule):
     rule_id = "AXS2090"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "JP1034"
     target = "location"
     description = "Location is out of the sequence range."
@@ -159,6 +161,7 @@ class AXS2090(BaseRule):
 
 class AXS5090(BaseRule):
     rule_id = "AXS5090"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "JP0045"
     target = "sequence"
     description = "Sequences annotated as gap or assembly_gap must consist entirely of 'N'."
@@ -350,6 +353,10 @@ class AXS6810(BaseRule):
         for feature in self.get_features(record, "intron"):
             if not feature.location:
                 continue
+            # 他の entry を指す part（remote location）は配列を取り出せない（extract が例外を出し、
+            # この entry の検査がまとめて抜けていた）。引用先は ANN2140 で手で確かめてもらう
+            if has_remote_part(feature.location):
+                continue
 
             seq = feature.location.extract(record.seq).upper()
             seq_str = str(seq)
@@ -411,6 +418,9 @@ class AXS6820(BaseRule):
 
         for feature in self.get_features(record, "intron"):
             if not feature.location:
+                continue
+            # 他の entry を指す part（remote location）は配列を取り出せないので見ない（ANN2140）
+            if has_remote_part(feature.location):
                 continue
 
             length = len(feature.location)
@@ -738,8 +748,58 @@ def find_sublist(parent, child):
     except (ValueError, IndexError):
         return -1
 
+def is_5prime_complete(loc):
+    """CDS の 5' 端が complete か（`<`/`>` が 5' 側に無いか）。
+
+    フィーチャー全体の座標（loc.start / loc.end）で見る。minus 鎖は `>` 側（loc.end）が 5'。
+    ANN6090 と ANN6465 で同じ判定を使う。
+    """
+    if loc.strand == -1:
+        return not isinstance(loc.end, AfterPosition)
+    return not isinstance(loc.start, BeforePosition)
+
+
+class ANN6465(BaseRule):
+    """codon_start が無い CDS を error にする（2026-12-18、codon_start の必須化）。
+
+    - pseudo の CDS（is_pseudogene）は翻訳しないので対象外。
+    - 5' complete の CDS は読み枠が 1 に決まる（ANN6090 と同じ判定）ので、codon_start 1 を足す autofix を付ける。
+    - 5' partial の CDS は読み枠を推定せず、error だけ出す（登録者に確認する）。
+    """
+    rule_id = "ANN6465"
+    target = "CDS"
+    description = "A codon_start qualifier is required for a CDS feature."
+    requires_rdb = False
+
+    def validate(self, record, context):
+        results = []
+        if record.id == "COMMON":
+            return results
+        for feature in self.get_features(record, "CDS"):
+            if "codon_start" in feature.qualifiers or is_pseudogene(feature):
+                continue
+            loc = feature.location
+            if loc is not None and is_5prime_complete(loc):
+                line = getattr(feature, "line_number", None)
+                updates = [{
+                    "action": "add_qualifier", "entry": record.id,
+                    "feature_type": feature.type, "feature_id": line, "feature_line": line,
+                    "qualifier": "codon_start", "new_value": "1",
+                }]
+                results.append(self.feature_result(
+                    record, feature, f"{self.description} (5' complete CDS: codon_start 1 will be added)",
+                    level="error", qualifier="codon_start",
+                    autofix=True, old_value="none", new_value="1", updates=updates))
+            else:
+                results.append(self.feature_result(
+                    record, feature, f"{self.description} (5' partial CDS: please specify the reading frame, 1, 2 or 3)",
+                    level="error", qualifier="codon_start"))
+        return results
+
+
 class CDS_TRANSL_EXCEPT_VALIDATOR(BaseRule):
     rule_id = "CDS_TRANSL_EXCEPT_MASTER"
+    non_ignorable_ids = frozenset({"ANN6090"})  # 表の Internal ignore: false（公開を止める error）
     target = "CDS"
     description = "Validate transl_except and codon_start in CDS features."
     requires_rdb = False
@@ -764,10 +824,7 @@ class CDS_TRANSL_EXCEPT_VALIDATOR(BaseRule):
             # minus 鎖の compound location は BioPython が parts を 5'→3' 順に並べるため、
             # parts[-1].end を見ると 3' 側 part の内部境界を掴んで誤判定する（多エクソン minus で顕在化）。
             # 同ファイル CDS_TRANSLATION_VALIDATOR と同方式に揃える（ANN6090 誤検出の修正）。
-            if loc.strand == -1:
-                is_5_complete = not isinstance(loc.end, AfterPosition)
-            else:
-                is_5_complete = not isinstance(loc.start, BeforePosition)
+            is_5_complete = is_5prime_complete(loc)
 
             codon_start = 1
             if "codon_start" in feature.qualifiers:

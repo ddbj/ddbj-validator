@@ -82,6 +82,7 @@ class Validator:
             ANN2100(), # [WARNING] Adjacent locations should be merged
             #ANN2110(), # [WARNING] Overlapping location intervals
             ANN2130(), # [WARNING] The unsure feature location exceeds 10 bases
+            ANN2140(), # [WARNING] The location refers to another entry (remote location)
 
             # 【フェーズ7】マルチファイル・サブミッション全体チェック
             ANN2510(), # [ERROR] Duplicate locus tag prefix
@@ -105,7 +106,7 @@ class Validator:
             ANN0832(), # [WARNING] Organism name should not appear in /product
             ANN0834(), # [WARNING] Organism name should not appear in /strain or /isolate
             ANN0940(), # [ERROR] The REFERENCE status "Published Only in Database" is not allowed for TPA
-            ANN1110(), # [WARNING] The strain matches an institution code
+            # ANN1110（strain / isolate が機関コードに一致）は deprecated（2026-12-17）のため登録しない
             ANN1240(), # [ERROR] Future collection date is not allowed
             ANN1275(), # [WARNING] Values provided for 'lat_lon' and 'geo_loc_name' contradict each other
             ANN1250(), # [WARNING] Invalid country. Not in the country list
@@ -117,6 +118,15 @@ class Validator:
             ANN1410(), # [ERROR] Inconsistent sample qualifiers
             ANN1420(), # [ERROR] Inconsistent sample qualifiers
             ANN1580(), # [ERROR] A main source feature must cover the entire sequence
+            ANN1600(), # [ERROR, internal ignore] No source covers the entire sequence; first source is the main
+            ANN1725(), # [ERROR] focus/transgenic not allowed with a single source
+            ANN1730(), # [ERROR] focus or transgenic required for sources with different organisms
+            ANN1735(), # [ERROR] More than one source has focus
+            ANN1740(), # [ERROR] focus not allowed when all sources have the same organism
+            ANN1745(), # [ERROR] focus and transgenic in the same entry
+            ANN1750(), # [ERROR] More than one source has transgenic
+            ANN1760(), # [ERROR] transgenic is restricted to SYN division
+            ANN1765(), # [ERROR] More than one source in CON entries
             ANN1620(), # [ERROR] All source features must have the same 'mol_type' value.
             ANN1625(), # [ERROR] The rRNA and tRNA features are not permitted when mol_type is 'mRNA'
             ANN1626(), # [ERROR] The tRNA and CDS features are not permitted when the mol_type is 'rRNA'
@@ -196,13 +206,14 @@ class Validator:
             AXS6085(), # [WARNING] The length of the complete CDS is not a multiple of 3.
             AXS6087(), # [ERROR] Unnecessary exception: The conceptual translation perfectly matches the annotated translation
             ANN6400(), # [ERROR] The strand of the 'transl_except' location mismatch with the CDS feature.
-            ANN6520(), # [WARNING] A transl_table qualifier is required for a CDS feature
+            ANN6520(), # [ERROR] A transl_table qualifier is required for a CDS feature
             ANN6840(), # [WARNING] CDS/mRNA intron is less than 10 bp
             AXS6810(), # [WARNING] Non-canonical splice sites: GT-AG rule violation
             AXS6820(), # [WARNING] Introns (3, 6 or 9 bp) consist entirely of stop codons
             
             CDS_TRANSLATION_VALIDATOR(), # [ERROR/WARNING] Checks untranslatable codons, start/stop codons, internal stops
             CDS_TRANSL_EXCEPT_VALIDATOR(), # [ERROR/WARNING] Checks transl_except format, boundaries, and necessity
+            ANN6465(), # [ERROR] A codon_start qualifier is required for a CDS feature (5' complete → autofix 1)
         ]
         
         for rule in available_rules:

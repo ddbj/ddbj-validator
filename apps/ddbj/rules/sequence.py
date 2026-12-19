@@ -11,6 +11,7 @@ LONG_SEQUENCE_LENGTH = 1_000_000_000  # これを超えたら SEQ5052（info）�
 
 class FASTA_FORMAT_VALIDATOR(BaseRule):
     rule_id = "FASTA_FORMAT_MASTER"
+    non_ignorable_ids = frozenset({"SEQ0080", "SEQ0100"})  # 表の Internal ignore: false（公開を止める error）
     target = "file"
     description = "Check FASTA sequence format"
     requires_rdb = False
@@ -179,6 +180,7 @@ def _ends_with_terminator(content, seg_start, seg_end):
 
 class SEQ0090(BaseRule):
     rule_id = "SEQ0090"
+    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
     alternate_id = "JP0014"
     target = "sequence"
     description = "Check for invalid nucleotide code in sequence"

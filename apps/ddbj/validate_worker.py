@@ -112,17 +112,17 @@ def _validate_single_file_set(task):
                 for acc in feature.qualifiers.get("project", []):
                     if acc in unauthorized_accs.get("bioproject", set()):
                         msg = f"BioProject accession is not associated with this account. (Found: '{acc}')"
-                        file_results.append({"file": Path(ann_path).name, "full_path": str(ann_path), "rule": "ANN0422", "level": "ERROR", "entry": entry_id, "feature_type": "DBLINK", "target": "project", "message": msg, "line_number": getattr(feature, "line_number", None), "category": "auth"})
+                        file_results.append({"file": Path(ann_path).name, "full_path": str(ann_path), "rule": "ANN0422", "level": "ERROR", "internal_ignore": False, "entry": entry_id, "feature_type": "DBLINK", "target": "project", "message": msg, "line_number": getattr(feature, "line_number", None), "category": "auth"})
                 
                 for acc in feature.qualifiers.get("biosample", []):
                     if acc in unauthorized_accs.get("biosample", set()):
                         msg = f"BioSample accession is not associated with this account. (Found: '{acc}')"
-                        file_results.append({"file": Path(ann_path).name, "full_path": str(ann_path), "rule": "ANN0463", "level": "ERROR", "entry": entry_id, "feature_type": "DBLINK", "target": "biosample", "message": msg, "line_number": getattr(feature, "line_number", None), "category": "auth"})
+                        file_results.append({"file": Path(ann_path).name, "full_path": str(ann_path), "rule": "ANN0463", "level": "ERROR", "internal_ignore": False, "entry": entry_id, "feature_type": "DBLINK", "target": "biosample", "message": msg, "line_number": getattr(feature, "line_number", None), "category": "auth"})
                 
                 for acc in feature.qualifiers.get("sequence read archive", []):
                     if acc in unauthorized_accs.get("sra", set()):
                         msg = f"DRR accession is not associated with this account. (Found: '{acc}')"
-                        file_results.append({"file": Path(ann_path).name, "full_path": str(ann_path), "rule": "ANN0481", "level": "ERROR", "entry": entry_id, "feature_type": "DBLINK", "target": "sequence read archive", "message": msg, "line_number": getattr(feature, "line_number", None), "category": "auth"})
+                        file_results.append({"file": Path(ann_path).name, "full_path": str(ann_path), "rule": "ANN0481", "level": "ERROR", "internal_ignore": False, "entry": entry_id, "feature_type": "DBLINK", "target": "sequence read archive", "message": msg, "line_number": getattr(feature, "line_number", None), "category": "auth"})
                         
     val_results = validator.run(records, ann_path, seq_path, ann_lines=ann_lines,
                                 fasta_content=fasta_content, fasta_only_records=fasta_only_records)
@@ -180,6 +180,7 @@ def _validate_single_file_set(task):
                     "file": Path(ann_path).name,
                     "full_path": str(ann_path),
                     "rule": p.get("rule", "ANN1025"),
+                    "internal_ignore": True,
                     "level": "WARNING",
                     "entry": pos.get("entry", "ALL_ENTRIES"),
                     "feature_type": "source",
@@ -219,7 +220,7 @@ def _validate_single_file_set(task):
         if "message" in p:
             file_results.append({
                 "file": Path(ann_path).name, "full_path": str(ann_path),
-                "rule": p.get("rule"), "level": p.get("level", "WARNING").upper(),
+                "rule": p.get("rule"), "level": p.get("level", "WARNING").upper(), "internal_ignore": True,
                 "entry": p.get("entry"), "feature_type": p.get("feature_type", ""),
                 "target": p.get("target"), "qualifier": p.get("target"),
                 "message": p.get("message"), "line_number": p["positions"][0]["feature_id"] if p.get("positions") else None

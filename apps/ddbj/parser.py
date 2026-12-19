@@ -14,13 +14,20 @@ from apps.ddbj.location_parser import (
 from apps.ddbj.utils.location import circular_entry_ids
 
 
+# parser が出す rule のうち ignore できない（公開を止める）もの。表（rule catalogue）の
+# Internal ignore 列が false のもの。parser の結果はルールのクラスを通らないので、ここに持つ（2026-12-18）
+NON_IGNORABLE_PARSE_RULES = frozenset({
+    "ANN0040", "ANN0140", "ANN0190", "ANN2020", "ANN2050", "ANN2645", "ANN2650", "SEQ0085",
+})
+
+
 def _parse_error(ann_path, rule, message, *, entry, level="error",
                  target=None, feature_type=None, line_number=None, is_cleanup=False):
     """
     パースエラー dict を共通フォーマットで構築する（file / full_path / category の定型を集約）。
     任意フィールド（target / feature_type / line_number / is_cleanup）は指定時のみ付与する。
     """
-    err = {"level": level, "rule": rule}
+    err = {"level": level, "rule": rule, "internal_ignore": rule not in NON_IGNORABLE_PARSE_RULES}
     if is_cleanup:
         err["is_cleanup"] = True
     if target is not None:
@@ -164,6 +171,7 @@ def _parse_fasta_blocks(fasta_content, records, parse_errors, ann_path):
                 parse_errors.append({
                     "level": "warning",
                     "rule": "SEQ0085",
+                    "internal_ignore": "SEQ0085" not in NON_IGNORABLE_PARSE_RULES,
                     "target": "file/format",
                     "entry": seq_id,
                     "message": "[Auto-cleanup] Invalid characters (spaces, tabs and hyphens) or improperly placed terminators ('//') were automatically removed from the sequence.",
@@ -182,6 +190,7 @@ def _parse_fasta_blocks(fasta_content, records, parse_errors, ann_path):
             parse_errors.append({
                 "level": "FATAL",
                 "rule": "ANN0040",
+                "internal_ignore": "ANN0040" not in NON_IGNORABLE_PARSE_RULES,
                 "target": "sequence",
                 "entry": seq_id,
                 "message": f"Non-ASCII characters detected in FASTA sequence. Cannot parse the sequence. (File: {fasta_filename})",

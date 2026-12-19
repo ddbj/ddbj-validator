@@ -11,6 +11,10 @@ MULTI_SPACE_PATTERN = re.compile(r' {2,}')
 # 全角空白も削除
 STRIP_CHARS = ' \t\r\n"　'
 
+# preprocessor が出す rule のうち ignore できない（公開を止める）もの。表（rule catalogue）の
+# Internal ignore 列が false のもの。ルールのクラスを通らないので、ここに持つ（2026-12-18）
+NON_IGNORABLE_PREPROCESS_RULES = frozenset({"ANN0040", "ANN0050", "ANN0140", "ANN0190"})
+
 def starts_non_common_entry(line):
     """ann の行が COMMON 以外のエントリの開始行なら True。
 
@@ -99,7 +103,8 @@ def preprocess_files(ann_path_str: str, fasta_path_str, common_only: bool = Fals
         """警告・エラー辞書を構築してリストに追加するヘルパー"""
         w = {
             "level": level, "rule": rule, "target": target, "entry": entry,
-            "message": msg, "file": file_name, "full_path": full_path, "category": category
+            "message": msg, "file": file_name, "full_path": full_path, "category": category,
+            "internal_ignore": rule not in NON_IGNORABLE_PREPROCESS_RULES,
         }
         if is_cleanup:
             w["is_cleanup"] = True

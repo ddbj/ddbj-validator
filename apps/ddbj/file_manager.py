@@ -44,6 +44,7 @@ def find_file_pairs(directory_path, require_fasta=True):
         errors.append({
             "level": "FATAL", 
             "rule": "ANN0010", 
+            "internal_ignore": False,  # ファイルが無ければ公開できない（ignore 不可）
             "target": "file", 
             "entry": "ALL",
             "message": "No annotation or sequence files found.",
@@ -78,6 +79,7 @@ def find_file_pairs(directory_path, require_fasta=True):
             errors.append({
                 "level": "FATAL", 
                 "rule": "ANN0020", 
+                "internal_ignore": False,  # ann と FASTA の組が揃わなければ公開できない（ignore 不可）
                 "target": "file", 
                 "entry": "ALL",
                 "message": f"Invalid file pair for '{base_name}': {ann_count} annotation file(s) and {seq_count} sequence file(s).",

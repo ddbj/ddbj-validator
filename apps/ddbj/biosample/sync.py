@@ -88,6 +88,7 @@ def _propose_biosample_qualifier_sync(record, entry_id, valid_samds, bs_data, an
                             "full_path": str(ann_path),
                             "entry": entry_id,
                             "rule": "ANN1130",
+                            "internal_ignore": True,
                             "target": attr,
                             "level": "warning",
                             "message": msg,
@@ -169,6 +170,7 @@ def _sync_warning(ann_path, entry_id, feature, attr, message):
         "full_path": str(ann_path),
         "entry": entry_id,
         "rule": "ANN1130",
+        "internal_ignore": True,
         "target": attr,
         "level": "warning",
         "message": message,
@@ -348,7 +350,7 @@ def _propose_locus_tag_prefix_sync(record, entry_id, valid_samds, bs_data, ann_p
                 for feature in features:
                     msg = f"The 'locus_tag' prefix does not match the BioSample locus_tag_prefix. (ann: '{ann_prefix}', BioSample: '{bs_prefix}')"
                     validation_warnings.append({
-                        "file": ann_path, "entry_id": entry_id, "rule": "ANN1130",
+                        "file": ann_path, "entry_id": entry_id, "rule": "ANN1130", "internal_ignore": True,
                         "target": "locus_tag_prefix", "level": "warning", "message": msg,
                         "feature_type": feature.type, "qualifier": "locus_tag",
                         "line_number": getattr(feature, 'line_number', None),
