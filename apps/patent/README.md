@@ -39,7 +39,7 @@ ddbj-validator patent <dir または ann / fasta> [-o <out>] [-j N] [--json] [-l
 | AXS0060 / AXS0070 | ann と FASTA の entry の数と名前の対応 |
 | ANN2010 / ANN2020 / ANN2030 | source の location の有無と構文 |
 | AXS2080 | source の location が配列の長さを超える |
-| SEQ5050 | 2.14 Gb を超える |
+| SEQ5050 | 2 Gb を超える（fatal） |
 
 ## 特許の規則
 番号は ST.26 の CLI（`PAT_R0008` など）を引き継ぐ。運用の番号と、XML → ann の変換の側で済ませるものは欠番。
