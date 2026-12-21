@@ -21,7 +21,7 @@ BORROWED_RULE_IDS = frozenset({
     "AXS0060", "AXS0070",              # ann と FASTA の entry の対応（ENTRY_CONSISTENCY）
     "ANN2010", "ANN2020", "ANN2030",   # source の location の有無と構文
     "AXS2080",                         # source の location が配列の長さを超える
-    "SEQ5050",                         # 2.14 Gb を超える
+    "SEQ5050",                         # 2 Gb を超える（fatal）
 })
 
 # 重さ。flag は「通して印を返す」（TSM が qc_flags / insdc_exchange に使う）

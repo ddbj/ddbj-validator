@@ -6,7 +6,9 @@ from apps.ddbj.parser import fasta_entry_name
 # マジックナンバーの名前付き定数
 MAX_N_RATIO = 0.5                    # N 塩基の許容割合の上限（超で警告）
 MIN_SEQUENCE_LENGTH = 100            # 最小推奨配列長(塩基)
-MAX_SEQUENCE_LENGTH = 2_140_000_000  # 1エントリの最大配列長(塩基)。DDBJ システム仕様の上限（2026-10-19 に 1G から緩和）
+# 1エントリの最大配列長(塩基)。INSDC の上限は int32 の 2,147,483,647 なので、マージンを取って 2G を超えたら
+# SEQ5050 を FATAL にする（2026-12-20。それまでは 2.14G 超を error。2026-10-19 に 1G から緩和していた）
+MAX_SEQUENCE_LENGTH = 2_000_000_000
 LONG_SEQUENCE_LENGTH = 1_000_000_000  # これを超えたら SEQ5052（info）でキュレータへ知らせる
 
 class FASTA_FORMAT_VALIDATOR(BaseRule):
@@ -372,9 +374,10 @@ class SEQ5040(BaseRule):
         
 class SEQ5050(BaseRule):
     rule_id = "SEQ5050"
+    internal_ignore = False  # 表の Internal ignore: false（int32 を超えると DB に入らないので公開を止める）
     alternate_id = "SEQ0005"
     target = "sequence"
-    description = "Sequence longer than 2.14Gbases."
+    description = "Sequence longer than 2Gbases."
     requires_rdb = False
     is_file_level = False
 
@@ -384,13 +387,14 @@ class SEQ5050(BaseRule):
         if record.id == "COMMON":
             return results
             
-        # 2.14Gbases (2,140,000,000 bases) を超える場合にエラー（DB 投入できない）
+        # 2Gbases (2,000,000,000 bases) を超える場合は FATAL（INSDC の int32 上限 2,147,483,647 にマージンを取った値）
         if len(record.seq) > MAX_SEQUENCE_LENGTH:
-            msg = f"{self.description} (Length: {len(record.seq):,} bases)"
+            msg = (f"{self.description} INSDC limits the sequence length to 2,147,483,647 bases (int32), "
+                   f"so split the sequence. (Length: {len(record.seq):,} bases)")
             res = self.format_result(
                 entry_id=record.id,
                 message=msg,
-                level="error",
+                level="fatal",
                 feature_type="sequence"
             )
             res["rule"] = self.rule_id
@@ -401,11 +405,11 @@ class SEQ5050(BaseRule):
 
 
 class SEQ5052(BaseRule):
-    """1Gbases を超える配列（2.14G 以下）を info で知らせる（2026-10-19 追加）。
+    """1Gbases を超える配列（2G 以下）を info で知らせる（2026-10-19 追加）。
 
-    1G 超の配列も DB 投入できるようになったので SEQ5050 の上限は 2.14G に緩和したが、
+    1G 超の配列も DB 投入できるようになったので SEQ5050 の上限は緩和した（2026-12-20 から 2G 超が fatal）が、
     長大配列は処理・確認に注意が要るためキュレータへのリマインドとして出す。
-    2.14G 超は SEQ5050（error）が出るので、ここでは出さない（二重報告を避ける）。
+    2G 超は SEQ5050（fatal）が出るので、ここでは出さない（二重報告を避ける）。
     """
     rule_id = "SEQ5052"
     target = "sequence"

@@ -28,7 +28,7 @@ ANN0010 ANN0020 ANN0040 ANN0050 AXS0060 AXS0070 SEQ0080 SEQ0085 SEQ0090 SEQ0100 
 ANN0120 ANN0140 ANN0160 ANN0190 ANN0420 ANN0422 ANN0425 ANN0445 ANN0460 ANN0462
 ANN0463 ANN0464 ANN0465 ANN0480 ANN0481 ANN0485 ANN0600 ANN0610 ANN0645 ANN0670 ANN0830
 ANN0870 ANN0880 ANN0940 ANN1010 ANN1570 ANN1620 ANN2010 ANN2020 ANN2030 ANN2050 AXS2080
-AXS2090 ANN2645 ANN2650 ANN2660 ANN2661 ANN3021 ANN3190 ANN3191 ANN4010 AXS5090 ANN6090
+AXS2090 ANN2645 ANN2650 ANN2660 ANN2661 ANN3021 ANN3190 ANN3191 ANN4010 SEQ5050 AXS5090 ANN6090
 """.split())
 
 # クラスも定数も通らず、dict に直接 "internal_ignore": False を書いている出し口
@@ -97,3 +97,46 @@ def test_format_result_uses_class_mark():
     assert Multi().format_result("e", "m")["internal_ignore"] is True
     # 呼び出し側から渡しても使わない（クラスの印だけで決める）
     assert Multi().format_result("e", "m", rule="TST0002", internal_ignore=True)["internal_ignore"] is False
+
+
+# ---------------------------------------------------------------------------
+# FATAL は常に ignore 不可（2026-12-21。表の Level が FATAL の行は Internal ignore が false）
+# ---------------------------------------------------------------------------
+def test_fatal_is_never_ignorable_in_format_result():
+    class Plain(BaseRule):
+        rule_id = "TST0010"
+
+    assert Plain().format_result("e", "m", level="fatal")["internal_ignore"] is False
+    assert Plain().format_result("e", "m", level="FATAL")["internal_ignore"] is False
+    assert Plain().format_result("e", "m", level="error")["internal_ignore"] is True
+
+
+def test_fatal_from_preprocessor_is_not_ignorable(tmp_path):
+    # ANN0185 は definitions.json 由来の ERROR（ignore 可）と、二重引用符の FATAL の 2 つの出し口がある。
+    # FATAL の方だけ ignore 不可になること
+    from apps.ddbj.preprocessor import preprocess_files
+    ann = tmp_path / "a.ann"
+    ann.write_text('COMMON\tDATATYPE\t\ttype\tWGS\nseq1\tsource\t1..10\torganism\tHomo "sapiens" x\n', encoding="utf-8")
+    _, _, warns = preprocess_files(str(ann), None, read_fasta=False)
+    fatal = [w for w in warns if w["rule"] == "ANN0185"]
+    assert fatal and all(str(w["level"]).lower() == "fatal" for w in fatal)
+    assert all(w["internal_ignore"] is False for w in fatal)
+
+
+def test_reporter_external_false_for_fatal(tmp_path):
+    # 出し口が印を付け忘れても（internal_ignore True / 無し）、JSON の external は FATAL なら false
+    import json
+    from common.jsonl import dumps_line
+    from apps.ddbj.reporter import ValidationReporter
+    jl = tmp_path / "r.jsonl"
+    recs = [
+        {"rule": "TST0020", "level": "FATAL", "message": "m", "internal_ignore": True},
+        {"rule": "TST0021", "level": "fatal", "message": "m"},
+        {"rule": "TST0022", "level": "error", "message": "m", "internal_ignore": True},
+    ]
+    with open(jl, "wb") as f:
+        for r in recs:
+            f.write(dumps_line({"type": "result", "data": r}))
+    out = ValidationReporter(tmp_path).write_json_report([jl])
+    ext = {m["id"]: m["external"] for m in json.loads(out.read_text(encoding="utf-8"))["messages"]}
+    assert ext == {"TST0020": False, "TST0021": False, "TST0022": True}

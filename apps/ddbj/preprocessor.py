@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 
 from common.cleanup import normalize_space_like
+from common.rules.base import is_fatal
 
 ANN_EXTENSIONS = ('.ann', '.annt.tsv', '.ann.txt')
 FASTA_EXTENSIONS = ('.fasta', '.seq.fa', '.fa', '.fna', '.seq')
@@ -104,7 +105,8 @@ def preprocess_files(ann_path_str: str, fasta_path_str, common_only: bool = Fals
         w = {
             "level": level, "rule": rule, "target": target, "entry": entry,
             "message": msg, "file": file_name, "full_path": full_path, "category": category,
-            "internal_ignore": rule not in NON_IGNORABLE_PREPROCESS_RULES,
+            # FATAL は常に ignore 不可（ANN0185 の二重引用符など、同じ ID でも FATAL の出し口だけ不可にする）
+            "internal_ignore": rule not in NON_IGNORABLE_PREPROCESS_RULES and not is_fatal(level),
         }
         if is_cleanup:
             w["is_cleanup"] = True

@@ -25,7 +25,7 @@ class PatentValidator(Validator):
             ANN2010(),                      # source の location の有無
             ANN2030(),                      # location の構文
             AXS2080(),                      # source の location が配列の長さを超える
-            SEQ5050(),                      # 2.14 Gb を超える
+            SEQ5050(),                      # 2 Gb を超える（fatal）
 
             # --- 特許の規則: ファイル ---
             PAT0045(),          # ファイル名の _na / _aa
