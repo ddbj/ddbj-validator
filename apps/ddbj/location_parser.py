@@ -15,6 +15,11 @@ class LocationRangeError(LocationParseError):
 class LocationPartialDescriptorError(LocationParseError):
     pass
 
+class LocationOrderError(LocationParseError):
+    # order() は新規登録では使えないが、古いエントリ（TSM の更新）には有る。
+    # ANN2020 のうちこれだけは ignore できる（2026-12-22）
+    pass
+
 
 def _parse_location_string(loc_str, seq_length=0, default_strand=1):
     if not loc_str: return None
@@ -31,7 +36,7 @@ def _parse_location_string(loc_str, seq_length=0, default_strand=1):
             raise LocationParseError(f"Zero-padded position numbers are not allowed. (Found: '{matched_val}')")
 
     if "order(" in loc_str:
-        raise LocationParseError("The 'order' operator is not supported for DDBJ submissions.")
+        raise LocationOrderError("The 'order' operator is not supported for DDBJ submissions.")
                 
     if loc_str.count("join(") > 1:
         raise LocationParseError("Nested 'join' is not allowed.")

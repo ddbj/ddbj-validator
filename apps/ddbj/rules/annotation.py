@@ -3128,28 +3128,79 @@ class ANN2544(BaseRule):
         return results
 
 class ANN2545(BaseRule):
+    """DFAST の既定の locus_tag prefix 'LOCUS' が残っている（2026-12-22 に出し分けを追加）。
+
+    DFAST は --locus_tag_prefix を指定しないと 'LOCUS' を使い、LOCUS_00010 のような locus_tag を付ける。
+    BioSample の locus_tag_prefix を見て level とメッセージを変える。
+
+    - 参照する BioSample（entry の DBLINK、無ければ COMMON の DBLINK）に prefix が 1 つだけある
+      → WARNING。置き換えは ANN1130 の autofix（biosample/sync.py）に任せ、ここは案内だけ。
+    - prefix が無い、BioSample が DBLINK に無い・DB に無い・権限が無い（fetch が bs_data から外す）、
+      BioSample ごとに prefix が違う → ERROR（ANN1130 も autofix しないので登録者が直す）。
+    - DB を使わないモード（skip_db: -l / -n）は BioSample を確認できないので WARNING（従来の文）。
+
+    LOCUS_ が数百行ある entry でレポートが埋まらないよう、entry ごとに 1 件にまとめて
+    最初の feature の行に出す。
+    """
     rule_id = "ANN2545"
     alternate_id = "V200"
     target = "locus_tag"
     description = "DFAST-generated default 'LOCUS' detected. Please review and correct the tags."
     requires_rdb = False
-    is_file_level = False
+    is_file_level = True
 
-    def validate(self, record, context):
+    DFAST_DEFAULT_PREFIX = "LOCUS"
+
+    def _samds(self, record):
+        samds = []
+        for f in self.get_features(record, "DBLINK"):
+            samds.extend(self.extract_accessions(f, "biosample", "SAMD"))
+        return samds
+
+    def _bs_prefixes(self, samds, context):
+        """参照する BioSample の locus_tag_prefix（空でないもの）の集合。DB に無い・権限の無いものは含まれない。"""
+        out = set()
+        for s in samds:
+            val = (context.bs_data.get(s) or {}).get("locus_tag_prefix")
+            if val is not None and str(val).strip():
+                out.add(str(val).strip())
+        return out
+
+    def validate_file(self, records, context):
         results = []
-        if record.id == "COMMON": return results
-        
-        for feature in self.get_features(record):
-            for tag in feature.qualifiers.get("locus_tag", []):
-                prefix = str(tag).split('_')[0] if '_' in str(tag) else str(tag)
-                if prefix == "LOCUS":
-                    msg = f"{self.description} (Found: '{tag}')"
-                    res = self.feature_result(record, feature, msg, level="warning", qualifier="locus_tag")
-                    res["feature_type"] = "feature" 
-                    results.append(res)
-                    
+        common = records.get("COMMON")
+        common_samds = self._samds(common) if common is not None else []
+        for entry_id, record in records.items():
+            if entry_id == "COMMON":
+                continue
+            hits = []  # (feature, tag)
+            for feature in self.get_features(record):
+                for tag in feature.qualifiers.get("locus_tag", []):
+                    tag = str(tag)
+                    prefix = tag.split('_')[0] if '_' in tag else tag
+                    if prefix == self.DFAST_DEFAULT_PREFIX:
+                        hits.append((feature, tag))
+            if not hits:
+                continue
+            feature, first_tag = hits[0]
+            found = f"'{first_tag}'" + (f" and {len(hits) - 1} others" if len(hits) > 1 else "")
+
+            if context.skip_db:
+                level, msg = "warning", f"{self.description} (Found: {found})"
+            else:
+                prefixes = self._bs_prefixes(self._samds(record) or common_samds, context)
+                if len(prefixes) == 1:
+                    bs_prefix = next(iter(prefixes))
+                    level = "warning"
+                    msg = (f"DFAST default locus_tag prefix 'LOCUS' is used. It will be replaced by the "
+                           f"BioSample locus_tag_prefix '{bs_prefix}'. (Found: {found})")
+                else:
+                    level = "error"
+                    msg = ("DFAST default locus_tag prefix 'LOCUS' is used. Register a locus_tag_prefix in "
+                           f"BioSample and replace 'LOCUS' with it. (Found: {found})")
+            results.append(self.feature_result(record, feature, msg, level=level, qualifier="locus_tag"))
         return results
-                
+
 class ANN2552(BaseRule):
     """locus_tag が同じ CDS と mRNA の location の整合（2026-10-23）。
 
@@ -3352,7 +3403,7 @@ class ANN2555(BaseRule):
     rule_id = "ANN2555"
     alternate_id = "SVP0200"
     target = "feature"
-    description = "Number mismatch between CDS (or misc_feature) and mRNA."
+    description = "The number of CDS (or misc_feature) features and mRNA features with the same locus_tag should be the same."
     requires_rdb = False
 
     def validate(self, record, context):
@@ -3926,7 +3977,7 @@ class ANN2625(BaseRule):
         
 class ANN2660(BaseRule):
     rule_id = "ANN2660"
-    internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
+    # 新規では止める（キュレータが確認する）が、古いエントリ（TSM の更新）には有るので ignore できる（2026-12-22）
     alternate_id = "JP0026"
     target = "feature"
     description = "[#FEATURE NAME] feature cannot be used."
@@ -5359,7 +5410,7 @@ class ANN5310(BaseRule):
                         other_rrna = other_data["feat"]
                         if rrna.location.strand == other_rrna.location.strand:
                             other_loc = getattr(other_rrna, 'original_location', str(other_rrna.location))
-                            msg = f"The rRNA feature must not overlap other rRNA features. (Found: rRNA at {rrna_loc} overlaps with rRNA at {other_loc})"
+                            msg = f"The rRNA feature must not overlap other rRNA features. If this is an annotation error, remove one of them. (Found: rRNA at {rrna_loc} overlaps with rRNA at {other_loc})"
                             results.append(self.feature_result(record, rrna, msg, level="error"))
                             overlap_found = True
                             break
@@ -5373,7 +5424,7 @@ class ANN5310(BaseRule):
                     cds = interval.data
                     if rrna.location.strand == cds.location.strand:
                         cds_loc = getattr(cds, 'original_location', str(cds.location))
-                        msg = f"The rRNA feature must not overlap CDS features. (Found: rRNA at {rrna_loc} overlaps with CDS at {cds_loc})"
+                        msg = f"The rRNA feature must not overlap CDS features. If this is an annotation error, remove one of them. (Found: rRNA at {rrna_loc} overlaps with CDS at {cds_loc})"
                         results.append(self.feature_result(record, rrna, msg, level="error"))
                         overlap_found = True
                         break
@@ -5384,7 +5435,7 @@ class ANN5310(BaseRule):
 class ANN5320(BaseRule):
     rule_id = "ANN5320"
     target = "feature"
-    description = "The tRNA feature must not be completely contained within CDS exons."
+    description = "The tRNA feature must not be completely contained within a CDS exon. If this is an annotation error, remove one of them."
     requires_rdb = False
 
     def validate(self, record, context):

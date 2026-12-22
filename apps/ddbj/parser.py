@@ -8,7 +8,7 @@ from Bio.SeqRecord import SeqRecord
 from Bio.Seq import Seq
 
 from apps.ddbj.location_parser import (
-    LocationParseError, LocationRangeError, LocationPartialDescriptorError,
+    LocationParseError, LocationRangeError, LocationPartialDescriptorError, LocationOrderError,
     _parse_location_string, _parse_single_location, _parse_position,
 )
 from apps.ddbj.utils.location import circular_entry_ids
@@ -21,13 +21,21 @@ NON_IGNORABLE_PARSE_RULES = frozenset({
 })
 
 
+# 値が空でもよい qualifier（ANN2645 にしない）。replace の空は欠失（deletion）を表す
+EMPTY_VALUE_ALLOWED_QUALIFIERS = frozenset({"replace"})
+
+
 def _parse_error(ann_path, rule, message, *, entry, level="error",
-                 target=None, feature_type=None, line_number=None, is_cleanup=False):
+                 target=None, feature_type=None, line_number=None, is_cleanup=False,
+                 ignorable=None):
     """
     パースエラー dict を共通フォーマットで構築する（file / full_path / category の定型を集約）。
     任意フィールド（target / feature_type / line_number / is_cleanup）は指定時のみ付与する。
     """
-    err = {"level": level, "rule": rule, "internal_ignore": rule not in NON_IGNORABLE_PARSE_RULES}
+    # ignorable を指定したときは rule 単位の既定より優先する（ANN2020 の order() など）
+    if ignorable is None:
+        ignorable = rule not in NON_IGNORABLE_PARSE_RULES
+    err = {"level": level, "rule": rule, "internal_ignore": ignorable}
     if is_cleanup:
         err["is_cleanup"] = True
     if target is not None:
@@ -333,7 +341,8 @@ def _split_annotation_columns(clean_line, line_no, current_entry_id,
         q_def = qualifiers_dict.get(qualifier) or {}
         is_value_less = (q_def.get("field_type") == "value-less")
 
-        if not is_value_less and not value:
+        # /replace="" は欠失を表す正しい書き方（INSDC）。値が空でも ANN2645 にしない（2026-12-22）
+        if not is_value_less and not value and qualifier not in EMPTY_VALUE_ALLOWED_QUALIFIERS:
             current_f_type = feat_type
             if not current_f_type:
                 target_feat = current_metadata_feature or current_biological_feature
@@ -373,6 +382,12 @@ def _resolve_feature_location(loc_str, feat_type, seq_len, line_no, err_entry, a
             ann_path, "ANN2050", str(e),
             entry=err_entry, target="location",
             feature_type=feat_type, line_number=line_no))
+    except LocationOrderError as e:
+        # order() は新規では使えないが、古いエントリ（TSM の更新）には有るので ignore できる error にする（2026-12-22）
+        parse_errors.append(_parse_error(
+            ann_path, "ANN2020", f"Invalid location. {str(e).strip()} (Found: '{loc_str}')",
+            entry=err_entry, target="location",
+            feature_type=feat_type, line_number=line_no, ignorable=True))
     except LocationParseError as e:
         specific_msg = str(e).strip()
         full_msg = f"Invalid location. {specific_msg}" if specific_msg else "Invalid location format."
