@@ -13,7 +13,8 @@ class ANN_DICT_VALIDATOR(BaseRule):
     および【値に依存する相互排他・依存関係】をすべて一括チェック。
     """
     rule_id = "ANN_DICT_MASTER"
-    non_ignorable_ids = frozenset({"ANN0465", "ANN0600", "ANN0610", "ANN0645", "ANN0670", "ANN1570", "ANN3190", "ANN3191"})  # 表の Internal ignore: false（公開を止める error）
+    non_ignorable_ids = frozenset({"ANN0465", "ANN0600", "ANN0610", "ANN0645", "ANN1570", "ANN3190", "ANN3191"})  # 表の Internal ignore: false（公開を止める error）
+    # ANN0670（metadata の重複。ab_name など）は ignore 可。同じ ab_name の別人があり得るため（2026-12-22）
     # ANN0225（必須 feature。SUBMITTER など）は ignore 可。表では false だったが、SUBMITTER が無く
     # REFERENCE だけの CON エントリ（BA000015 など）が実在するため true に変えた（2026-12-18）
     target = "ALL_FEATURES"
@@ -152,7 +153,7 @@ class ANN_DICT_VALIDATOR(BaseRule):
             allow_both_sections = f_def.get("allow_both_sections", False)
 
             if "COMMON" in field_place and "ENTRY" not in field_place:
-                res = self.feature_result(record, feature, "Should be described in the COMMON section.", level="fatal", entry=getattr(feature, 'original_entry_id', entry_id), rule="ANN0600", target=f_type)
+                res = self.feature_result(record, feature, f"{f_type} must be described in the COMMON section.", level="fatal", entry=getattr(feature, 'original_entry_id', entry_id), rule="ANN0600", target=f_type)
                 results.append(res)
                 
             elif "COMMON" in field_place and "ENTRY" in field_place:

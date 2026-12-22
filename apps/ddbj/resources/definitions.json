@@ -4443,6 +4443,25 @@
       ],
       "singleton_qualifiers": {}
     },
+    "PRIMARY": {
+      "mandatory_qualifiers": {
+        "primary": {
+          "rule_id": "ANN3050",
+          "alternate_id": "JP0074, JP0184",
+          "level": "error",
+          "message": "'primary' qualifier is required for 'PRIMARY' feature."
+        }
+      },
+      "optional_qualifiers": [],
+      "singleton_qualifiers": {
+        "primary": {
+          "rule_id": "ANN3190",
+          "alternate_id": "JP0122",
+          "level": "error",
+          "message": "More than one 'primary' qualifier is found in 'PRIMARY' feature."
+        }
+      }
+    },
     "SUBCONTACT": {
       "feature_type": "metadata_field",
       "field_place": [
@@ -4713,6 +4732,14 @@
     },
     "primary_bases": {
       "qualifier_type": "metadata_field"
+    },
+    "primary": {
+      "format_pattern": "^([A-Z]+[0-9]+\\.[0-9]+:[0-9]+\\.\\.[0-9]+|complement\\([A-Z]+[0-9]+\\.[0-9]+:[0-9]+\\.\\.[0-9]+\\))$",
+      "format_rule": {
+        "rule_id": "ANN0185",
+        "level": "error",
+        "message": "Invalid primary format. Expected 'ACCESSION.VERSION:FROM..TO' or 'complement(ACCESSION.VERSION:FROM..TO)'."
+      }
     },
     "name": {
       "qualifier_type": "metadata_field"

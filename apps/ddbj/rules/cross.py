@@ -1141,7 +1141,7 @@ class AXS4150(BaseRule):
 class ANN4160(BaseRule):
     rule_id = "ANN4160"
     target = "mat_peptide"
-    description = "The 3' end of the mat_peptide coincides with the 3' end of the parent CDS; the mature peptide must not include the stop codon."
+    description = "The 3' end of the mat_peptide must not be the same as the 3' end of the CDS, because the mat_peptide must not include the stop codon."
     requires_rdb = False
     is_file_level = False
 
