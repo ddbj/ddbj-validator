@@ -56,6 +56,8 @@ def _write(tmp_path, record):
     ({"experiments": _EXPERIMENTS}, "dra"),
     ({"runs": [{"alias": "R1"}]}, "dra"),
     ({"analyses": [{"alias": "A1"}], "submission": {"alias": "s"}}, "dra"),
+    # 塩基配列は Record の側では trad、サブコマンドは ddbj。
+    ({"sequences": {"entries": [{"alias": "one"}]}, "submission": {"alias": "s"}}, "ddbj"),
 ])
 def test_sniffs_db_from_top_level(tmp_path, record, expected):
     args = runner._plan_record(_write(tmp_path, record), {})
@@ -120,6 +122,15 @@ def test_plan_routes_the_ddbj_record_role(tmp_path):
     assert runner.plan({"ddbj_record": path},
                        {"record_db": "biosample", "submission_id": "SSUB000001"}) == \
         ["biosample", "-r", str(path), "-s", "SSUB000001"]
+
+
+def test_a_trad_record_goes_to_the_ddbj_validator(tmp_path):
+    """Record の側の名前は trad、サブコマンドは ddbj。submission id を受ける口は無い（-s は FASTA）。"""
+    path = _write(tmp_path, {"sequences": {"entries": [{"alias": "one"}]}})
+    assert runner.plan({"ddbj_record": path}, {"record_db": "trad"}) == ["ddbj", "-r", str(path)]
+    assert runner.plan({"ddbj_record": path}, {}) == ["ddbj", "-r", str(path)]
+    with pytest.raises(ValueError, match="submission_id は record_db が trad"):
+        runner.plan({"ddbj_record": path}, {"record_db": "trad", "submission_id": "NSUB000001"})
 
 
 def test_submission_id_is_checked_against_the_sniffed_db_too(tmp_path):

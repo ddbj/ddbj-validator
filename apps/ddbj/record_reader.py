@@ -44,6 +44,10 @@ Record → .ann の対応（record-level は COMMON、entry-level はその entr
     RCD0050 warning  そのほか、書けずに検証されないもの: entry ごとに違う division（DIVISION は COMMON に
                      1 つ）、どの entry も指さない relation、形の違う qualifier や source_features の要素
 
+ignore できるかの印（internal_ignore、JSON レポートの `external`）は level で決める: error は
+検証されなかったものがあるという報告で、そのまま通すと見ていないものが公開されるので ignore 不可、
+warning は ignore 可。
+
 autofix はしない。前処理が .ann に対してする掃除（前後の空白や `"` を落とす、など）は Record には
 及ばないので、その結果は warning に上げ、Record は変わっていないと添える。
 
@@ -133,6 +137,7 @@ class _Writer:
         self.findings.append({
             "rule": rule, "level": level, "message": message, "entry": entry, "target": "record",
             "file": self.file_name, "category": "record", "record_path": path,
+            "internal_ignore": level != "error",
         })
 
     def map(self, entries):
@@ -200,8 +205,9 @@ def _check_shape(entries):
         else:
             seen[_name(entry["alias"])] = here
     if problems:
-        more = f"\n  ほか {len(problems) - 20} 件" if len(problems) > 20 else ""
-        raise RecordError("DDBJ Record の sequences.entries を読めません:\n  " + "\n  ".join(problems[:20]) + more)
+        # 1 行で言う: web api が呼び出し側に返せるのは、出力の最後の 1 行だけ（runner._failure_message）
+        more = f"（ほか {len(problems) - 20} 件）" if len(problems) > 20 else ""
+        raise RecordError("DDBJ Record の sequences.entries を読めません: " + "; ".join(problems[:20]) + more)
 
 
 def write(record, out_dir, stem):
@@ -291,7 +297,8 @@ def annotate(results, record_map):
     （行番号は FASTA のもの）は entry を指す。
 
     前処理の掃除（is_cleanup）は書き出した .ann にしか及ばない。Record では直っていないので、
-    warning として数える。
+    warning として数える。autofix の付く結果も同じで、-r では直さないと添える（メッセージは
+    「足される」と言うものがある）。
     """
     features, rows, entries = record_map["features"], record_map["rows"], record_map["entries"]
     for res in results:
@@ -299,6 +306,8 @@ def annotate(results, record_map):
             del res["is_cleanup"]
             res["level"] = "warning"
             res["message"] = f"{res.get('message', '')} (Only in the copy that was validated: the DDBJ Record was not changed.)"
+        elif res.get("autofix"):
+            res["message"] = f"{res.get('message', '')} (No autofix with a DDBJ Record: nothing was changed.)"
         path = None
         line = res.get("line_number")
         by_message = False
@@ -460,7 +469,7 @@ def _entry(w, record, sequences, entry, index, features, links, all_circular):
         if not isinstance(feature, dict):
             w.finding("RCD0050", "warning", "The source feature is not an object. It was not checked.",
                       alias, _ptr(*base, "source_features", i))
-    main = _main_source([s for _, s in sources])
+    main = _main_source([s for _, s in sources], len("".join(_str(entry.get("sequence")).split())))
     common = _dict(sequences.get("common_source"))
     for i, feature in sources:
         _source(w, feature, common if feature is main else {}, _ptr(*base, "source_features", i),
@@ -477,10 +486,15 @@ def _entry(w, record, sequences, entry, index, features, links, all_circular):
     w.close()
 
 
-def _main_source(sources):
+def _main_source(sources, length):
+    """common_source を重ねる source。ルールが main source とするもの（common.features.get_main_source）と
+    同じ順で決める: /focus か /transgenic のあるもの、配列の全長（1..長さ）のもの、最初のもの。"""
     for feature in sources:
         q = _dict(_dict(feature.get("source")).get("qualifiers"))
         if "focus" in q or "transgenic" in q:
+            return feature
+    for feature in sources:
+        if length and "".join(_str(feature.get("location")).split()) == f"1..{length}":
             return feature
     return sources[0] if sources else None
 

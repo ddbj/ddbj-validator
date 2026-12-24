@@ -276,7 +276,9 @@ docstring にまとめてあります。要点:
 - entry が object でない、alias が文字列でない・空・重複する Record は、検証を始めずに断ります。
   スキーマ検証（`ddbj-record`）はまだ通していません。
 - Record を丸ごとメモリに読みます。大きなセットには向きません。
-- Web API（`ddbj_record`）は BioProject / BioSample / DRA だけで、Trad の Record はまだ受けません。
+- reader 自身の結果のうち error（`RCD0010`・`RCD0020`）は ignore できません（JSON の `external` が
+  `false`）。検証されなかったものがある、という報告のためです。warning は ignore できます。
+- Web API では `ddbj_record` に `record_db=trad` を付けて送ります（下の Web API の節）。
 
 ### NCBI API の設定（推奨）
 
@@ -376,16 +378,17 @@ NCBI_API_EMAIL=あなたのメールアドレス
 | フィールド | 対象 | 意味 |
 |---|---|---|
 | `submitter_id` | 全部 | 権限系ルールが使う account。内部 DB モードでのみ効きます |
-| `submission_id` | 全部 | 自分自身を除外するために使う（`BP_R0004` / `BS_R0091`）。DRA の `ddbj_record` では submission id（省略時は submission の alias から導く）。`record_db` と接頭辞が食い違えば 400（`record_db` を省略したときは推測した DB と比べ、食い違えば run が `error`） |
+| `submission_id` | `record_db` が `trad` の `ddbj_record` 以外 | 自分自身を除外するために使う（`BP_R0004` / `BS_R0091`）。DRA の `ddbj_record` では submission id（省略時は submission の alias から導く）。`record_db` と接頭辞が食い違えば 400（`record_db` を省略したときは推測した DB と比べ、食い違えば run が `error`） |
 | `package` | `biosample` の XML / TSV | TSV の package。**`ddbj_record` と併用すると 400**（record は sample ごとに package を持つため） |
-| `record_db` | `ddbj_record` | `bioproject` / `biosample` / `dra`。省略時は record の top-level から推測 |
+| `record_db` | `ddbj_record` | `bioproject` / `biosample` / `dra` / `trad`（塩基配列。`ddbj -r` で検証する）。省略時は record の top-level から推測 |
 | `scope` | `ddbj_annotation` | `common`（既定）/ `source`。`source` は自動修正を全部当て、修正済みの `.ann` を `GET /validation/{uuid}/fixed` で取れます。ほかの値や、`ddbj_annotation` 以外と併用すると 400 |
 
 **`ddbj_record` だけはロールで validator が決まりません。** DDBJ Record は 1 ドキュメントに
 projects と samples（と DRA の experiments / runs / analyses）を同居させられるためで、
 `record_db` で指定します。省略した場合は top-level（`projects` → `bioproject`、`samples` →
-`biosample`、`experiments` / `runs` / `analyses` → `dra`）を見て決めますが、同居していると
-決められないので断ります。SRA の STUDY / SAMPLE から来た projects / samples を持つ DRA の
+`biosample`、`experiments` / `runs` / `analyses` → `dra`、`sequences` → `trad`）を見て決めますが、同居していると
+決められないので断ります。塩基配列の record は `projects`（locus_tag の prefix）を持つことがあるので、
+`record_db=trad` を付けて送ってください。SRA の STUDY / SAMPLE から来た projects / samples を持つ DRA の
 record もこれに当たります。指定すると振り分けの
 ために全文をパースしなくて済むので、サンプル数の多い record では指定するほうが軽くなります。
 

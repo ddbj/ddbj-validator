@@ -355,6 +355,18 @@ def test_an_entry_s_own_and_a_second_source(tmp_path):
     assert lines[lines.index("source\t1..10\torganism\tEscherichia coli") + 2].startswith("source")
 
 
+def test_the_source_of_the_whole_sequence_is_the_main_one_before_the_first(tmp_path):
+    """ルールの main source（common.features.get_main_source）と同じもの: 全長の source が先頭より先。"""
+    record = _record()
+    entry = record["sequences"]["entries"][1]
+    whole = entry["source_features"][0]
+    entry["source_features"] = [{"location": "1..4", "source": {"organism": {"name": "Escherichia coli"}}}, whole]
+    lines = _sections(_write(tmp_path, record)[0])["contig2"]
+
+    assert lines[lines.index("source\t1..10\torganism\tEscherichia coli") + 1] == "\t\tmol_type\tgenomic DNA"
+    assert lines[lines.index("source\t1..4\torganism\tEscherichia coli") + 1].startswith("source")
+
+
 def test_the_report_says_where_in_the_record(tmp_path, monkeypatch):
     """CLI を通して: validation_report.json の messages に record_path が載り、fixed/ は作らない。"""
     import sys
@@ -371,6 +383,7 @@ def test_the_report_says_where_in_the_record(tmp_path, monkeypatch):
     report = json.loads((tmp_path / "reports" / "validation_report.json").read_text())
     by_rule = {m["id"]: m for m in report["messages"]}
     assert by_rule["RCD0010"]["record_path"] == "/features/2" and by_rule["RCD0010"]["level"] == "error"
+    assert by_rule["RCD0010"]["external"] is False, "検証されなかったものがある、は ignore できない"
     assert by_rule["ANN1210"]["record_path"].startswith("/sequences/entries/")
     assert report["validity"] is False
     assert not (tmp_path / "fixed").exists() and not (tmp_path / "aa").exists()
@@ -402,3 +415,12 @@ def test_what_is_no_trad_record_is_refused(tmp_path):
     path.write_text("{")
     with pytest.raises(record_reader.RecordError):
         record_reader.load(path)
+
+
+def test_why_a_record_is_refused_is_said_on_one_line(tmp_path):
+    """web api が返せるのは出力の最後の 1 行だけなので、理由は 1 行に収める。"""
+    record = _record()
+    record["sequences"]["entries"] += [dict(record["sequences"]["entries"][0]) for _ in range(30)]
+    with pytest.raises(record_reader.RecordError) as refused:
+        _write(tmp_path, record)
+    assert "\n" not in str(refused.value) and "ほか 10 件" in str(refused.value)
