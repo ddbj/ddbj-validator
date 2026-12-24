@@ -33,6 +33,11 @@ _ROLE_SUFFIX = {"ddbj_record": ".json", "ddbj_annotation": ".ann"}
 _ANN_EXTENSIONS = (".ann", ".annt.tsv", ".ann.txt")
 
 
+# validator が出力先（run_dir）直下に作るディレクトリ。同じ名前のアップロードがあると作れずに落ちる。
+# （ddbj の biosample/ は入れない: `biosample` は D-way が XML に付けてくる名前で、plan がそれと見分ける）
+_CLI_OUTPUT_DIRS = ("reports", "fixed", "aa", "record")
+
+
 def save_upload(rdir, role, filename, data):
     """アップロードを run_dir 直下に元ファイル名で保存してパスを返す（例 biosample=SSUB000000.xml）。
 
@@ -41,14 +46,15 @@ def save_upload(rdir, role, filename, data):
 
     ファイル名は呼び出し側から来るので、run 自身の出力（result.json / status.json / validation.log）と
     同名で送られ得る。そのまま保存すると入力が検証結果として読み出される（`result.json` を入力にすると
-    GET /validation/{uuid} がその中身を返す）ので、ぶつかる名前はロール名を前置して避ける。"""
+    GET /validation/{uuid} がその中身を返す）ので、ぶつかる名前はロール名を前置して避ける。
+    validator が作るディレクトリの名前（`reports`、`record` など）も同じ。"""
     dest_dir = Path(rdir)
     dest_dir.mkdir(parents=True, exist_ok=True)
     safe = Path(filename or f"{role}{_ROLE_SUFFIX.get(role, '.xml')}").name
     if role == "ddbj_annotation" and not safe.lower().endswith(_ANN_EXTENSIONS):
         # ddbj の CLI は拡張子で .ann を見分けるので、付いていなければ足す
         safe += ".ann"
-    if run_event.is_run_output(safe):
+    if run_event.is_run_output(safe) or safe in _CLI_OUTPUT_DIRS:
         safe = f"{role}_{safe}"
     dest = dest_dir / safe
     dest.write_bytes(data)
@@ -132,11 +138,16 @@ def _failure_message(proc):
 # DDBJ Record を「どの validator に渡すか」。値は、指定が無いときに top-level から
 # 推測するためのキーでもある（サブコマンド名 -> そのサブコマンドが読む top-level キー）。
 # DRA は submission も読むが、submission は他の DB の record にもあるので推測には使わない。
+# trad（塩基配列）だけはサブコマンドの名前が違う（_RECORD_COMMAND）。
 RECORD_DB_KEYS = {
     "bioproject": ("projects",),
     "biosample":  ("samples",),
     "dra":        ("experiments", "runs", "analyses"),
+    "trad":       ("sequences",),
 }
+
+# record_db がサブコマンド名でないもの。塩基配列は Record の側では trad、CLI は ddbj
+_RECORD_COMMAND = {"trad": "ddbj"}
 
 
 # D-way の submission id 接頭辞。同じ record を DB ごとに 2 回投げるようになったので、
@@ -159,6 +170,10 @@ def submission_id_mismatch(db, submission_id):
     """
     if not db or not submission_id:
         return None
+    if db == "trad":
+        # ddbj の CLI に submission id を受ける口は無い（-s は FASTA）。黙って捨てると、
+        # 指定した id で検証されたと読まれる
+        return "submission_id は record_db が trad の ddbj_record には指定できません。"
     mine   = _SUBMISSION_ID_PREFIX.get(db)
     theirs = {p: d for d, p in _SUBMISSION_ID_PREFIX.items() if d != db}
     for prefix, other_db in theirs.items():
@@ -217,7 +232,7 @@ def _plan_record(path, params):
     mismatch = submission_id_mismatch(db, params.get("submission_id"))
     if mismatch:
         raise ValueError(mismatch)
-    args = [db, "-r", str(path)]
+    args = [_RECORD_COMMAND.get(db, db), "-r", str(path)]
     if params.get("submission_id"):
         # BP_R0004 の自己除外・BS_R0091 の自己重複除外に使う。record は submission id を
         # 持たず、web api の一時ファイル名も PSUB / SSUB を含まない（CLI はファイル名から拾う）。
@@ -234,6 +249,7 @@ def _sniff_record_db(path):
 
     top-level を知るためだけに全文をパースしている。10 万 sample の record では数百 MB の
     一時オブジェクトが web プロセスに載るので、呼び出し側は `record_db` を渡すほうがよい。
+    塩基配列（trad）の record は配列ごと載るので、なおさら。
 
     渡すかどうかで**壊れた入力の見え方が変わる**ことに注意。JSON として読めないものを
     `ddbj_record` として送ると、`record_db` があれば CLI まで届いて BP_R0001 / BS_R0097 /
