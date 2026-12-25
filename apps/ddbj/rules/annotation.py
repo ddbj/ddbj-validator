@@ -1253,10 +1253,159 @@ class ANN0830(BaseRule):
                         if forbidden in val_str:
                             msg = f"{self.description} (Contains prohibited string '{forbidden}')"
                             results.append(self.feature_result(record, feature, msg, level="error", qualifier=q_name))
-                            break  
-                            
+                            break
+
         return results
-                
+
+
+def _st_comment_blocks(ann_lines):
+    """.ann の行から ST_COMMENT の feature を取り出す。
+
+    戻り値: [(entry, feature_line, tagset_id, [(line_no, 項目名, 値, 継続行か), ...]), ...]
+    行番号は 1 始まりで、autofix の書き出し（writer）と同じ数え方。tagset_id の行は items に入れない。
+    継続行 = entry・feature・location の列が空で、項目名と値だけの行（並べ替えてよい行）。
+    """
+    blocks = []
+    entry = ""
+    cur = None
+    for line_no, line in enumerate(ann_lines or [], 1):
+        text = line.rstrip("\r\n")
+        if not text.strip():
+            continue
+        cols = text.split("\t")
+        if cols[0].strip():
+            entry = cols[0].strip()
+        feat = cols[1].strip() if len(cols) > 1 else ""
+        if feat:
+            cur = None
+            if feat == "ST_COMMENT":
+                cur = [entry, line_no, "", []]
+                blocks.append(cur)
+        if cur is None or len(cols) < 4:
+            continue
+        name = cols[3].strip()
+        value = cols[4].strip() if len(cols) > 4 else ""
+        if name == "tagset_id" and not cur[2]:
+            cur[2] = value
+            continue
+        is_cont = not any(c.strip() for c in cols[:3]) and len(cols) in (4, 5)
+        cur[3].append((line_no, name, value, is_cont))
+    return [tuple(b) for b in blocks]
+
+
+class ANN0875(BaseRule):
+    """ST_COMMENT の項目が決まった順序で並んでいるか（issue #25、2026-12-25）。
+
+    順序は definitions.json の tagset_id の item_order（tagset_id ごと）。決まった項目どうしの
+    相対順だけを見る（無い項目は飛ばす、Diploid などそれ以外の項目は順序を問わない）。
+    GenBank 側の validator が順序を検査するので error。autofix で決まった項目の行だけを並べ替える
+    （tagset_id の行は動かさない）。行を入れ替えるので、.ann の行を直接読む file 単位のルールにしてある。
+    """
+    rule_id = "ANN0875"
+    alternate_id = None
+    target = "ST_COMMENT"
+    description = "ST_COMMENT items are not in the required order."
+    requires_rdb = False
+    is_file_level = True
+
+    def validate_file(self, records, context, ann_lines=None):
+        results = []
+        tagset_def = (context.ddbj_dict.get("qualifiers", {}) or {}).get("tagset_id", {}) or {}
+        orders = tagset_def.get("item_order", {}) or {}
+        rule_def = tagset_def.get("item_order_rule", {}) or {}
+        level = rule_def.get("level", "error").lower()
+        base_msg = rule_def.get("message", self.description)
+
+        for entry, feat_line, tagset, items in _st_comment_blocks(ann_lines):
+            order = orders.get(tagset)
+            if not order:
+                continue
+            known = [it for it in items if it[1] in order]
+            names = [it[1] for it in known]
+            pos = [order.index(n) for n in names]
+            if pos == sorted(pos):
+                continue
+            expected = sorted(known, key=lambda it: order.index(it[1]))
+            old_s = " > ".join(names)
+            new_s = " > ".join(it[1] for it in expected)
+            msg = (f"{base_msg} Expected order: {' > '.join(order)}. "
+                   f"(tagset_id: '{tagset}', Found: '{old_s}')")
+            res = self.format_result(entry_id=entry, message=msg, level=level,
+                                     feature_type="ST_COMMENT", qualifier="tagset_id",
+                                     line_number=feat_line)
+            # 同じ項目が 2 つある（ANN0900 / ANN3191）、または項目が継続行でない場合は並べ替えない
+            if len(set(names)) == len(names) and all(it[3] for it in known):
+                slots = [it[0] for it in known]          # 並べ替える行の位置（元の順）
+                srcs = [it[0] for it in expected]        # その位置に書く元の行
+                res["autofix"] = True
+                res["fix_target"] = "ST_COMMENT order"
+                res["old_value"] = old_s
+                res["new_value"] = new_s
+                res["updates"] = [{
+                    "action": "reorder_lines", "entry": entry, "feature_type": "ST_COMMENT",
+                    "feature_line": feat_line,
+                    # [書く位置の行番号, 元の行番号]。JSONL を通るので dict でなく list にする
+                    "line_map": [[t, s] for t, s in zip(slots, srcs) if t != s],
+                }]
+            results.append(res)
+        return results
+
+
+class ANN0877(BaseRule):
+    """Sequencing Technology の区切りはセミコロン + 空白（issue #25、2026-12-25）。
+
+    カンマ区切り（`Illumina NovaSeq, Oxford Nanopore PromethION`）を warning にし、`; ` に autofix する。
+    機種名そのものにカンマが入ることはまず無い。
+    """
+    rule_id = "ANN0877"
+    alternate_id = None
+    target = "ST_COMMENT"
+    description = "Multiple Sequencing Technology values should be separated by '; ' (semicolon and space), not by commas."
+    requires_rdb = False
+    is_file_level = False
+
+    def validate(self, record, context):
+        results = []
+        for feat in self.get_features(record, "ST_COMMENT"):
+            for val in feat.qualifiers.get("Sequencing Technology", []):
+                val_str = str(val)
+                if "," not in val_str:
+                    continue
+                parts = [p.strip() for p in re.split(r"[,;]", val_str) if p.strip()]
+                fixed = "; ".join(parts)
+                res = self.feature_result(record, feat, f"{self.description} (Found: '{val_str}')",
+                                          level="warning", qualifier="Sequencing Technology")
+                if fixed and fixed != val_str:
+                    res["autofix"] = True
+                    res["old_value"] = val_str
+                    res["new_value"] = fixed
+                results.append(res)
+        return results
+
+
+class ANN0878(BaseRule):
+    """Finishing Goal / Current Finishing Status は今は記載しない（issue #25、2026-12-25）。
+
+    DDBJ の手引きで記載しないことになっている。既存エントリ（TSM）には有るので warning（ignore 可）。
+    """
+    rule_id = "ANN0878"
+    alternate_id = None
+    target = "ST_COMMENT"
+    description = "'Finishing Goal' and 'Current Finishing Status' are no longer used in ST_COMMENT. Remove them."
+    requires_rdb = False
+    is_file_level = False
+
+    def validate(self, record, context):
+        results = []
+        for feat in self.get_features(record, "ST_COMMENT"):
+            for q in ("Finishing Goal", "Current Finishing Status"):
+                for val in feat.qualifiers.get(q, []):
+                    results.append(self.feature_result(
+                        record, feat, f"{self.description} (Found: '{q}: {val}')",
+                        level="warning", qualifier=q))
+        return results
+
+
 class ANN0940(BaseRule):
     rule_id = "ANN0940"
     internal_ignore = False  # 表の Internal ignore: false（公開を止める error）
@@ -2591,6 +2740,20 @@ class ANN1810(BaseRule):
         return results
                 
         
+def _is_submitter_seqid_type(context):
+    """submitter_seqid を使うデータか（WGS / TSA / TLS の DATATYPE（TPA-* を含む）、または CON / TSA の DIVISION）。
+
+    ANN1820（重複）と ANN1840（対象外での使用）で同じ条件を使う。
+    """
+    return bool(
+        context.is_wgs or
+        context.is_tsa or
+        getattr(context, "is_tls", False) or
+        ("TLS" in context.active_datatypes) or
+        ("CON" in context.active_divisions)
+    )
+
+
 class ANN1820(BaseRule):
     rule_id = "ANN1820"
     alternate_id = "JK"
@@ -2602,14 +2765,7 @@ class ANN1820(BaseRule):
     def validate_file(self, records, context, ann_path=None, seq_path=None):
         results = []
         
-        is_target_type = (
-            context.is_wgs or 
-            context.is_tsa or 
-            ("TLS" in context.active_datatypes) or 
-            ("CON" in context.active_divisions)
-        )
-
-        if not is_target_type:
+        if not _is_submitter_seqid_type(context):
             return results
 
         seen_ids = set()
@@ -2638,6 +2794,46 @@ class ANN1820(BaseRule):
             ))
             
         return results
+
+class ANN1840(BaseRule):
+    """WGS / TSA / TLS / CON 以外で submitter_seqid を使っていたら error（issue #24、2026-12-25）。
+
+    例: WGS を complete genome に切り替えたとき、DATATYPE / KEYWORD の WGS は消したが source の
+    submitter_seqid が残っている。逆に DATATYPE WGS の書き忘れのこともあるので autofix はしない。
+    全 source に出すと数千件になるので、file ごとに 1 件にまとめる。
+    """
+    rule_id = "ANN1840"
+    internal_ignore = False  # submitter_seqid が付いたまま公開されるのを止める
+    alternate_id = None
+    target = "submitter_seqid"
+    description = ("The submitter_seqid qualifier can only be used for WGS, TSA, TLS or CON. "
+                   "Add the DATATYPE/DIVISION, or remove submitter_seqid.")
+    requires_rdb = False
+    is_file_level = True
+
+    def validate_file(self, records, context, ann_path=None, seq_path=None):
+        if _is_submitter_seqid_type(context):
+            return []
+        found = []
+        first_line = None
+        for entry_id, record in records.items():
+            for feature in self.get_features(record):
+                if "submitter_seqid" in feature.qualifiers:
+                    found.append(entry_id)
+                    if first_line is None:
+                        first_line = getattr(feature, "line_number", None)
+                    break
+        if not found:
+            return []
+        if len(found) == 1:
+            where = f"entry '{found[0]}'"
+        else:
+            where = f"{len(found)} entries, e.g. '{found[0]}'"
+        return [self.format_result(
+            entry_id="ALL", message=f"{self.description} (Found in {where})",
+            level="error", feature_type="source", qualifier="submitter_seqid",
+            line_number=first_line)]
+
 
 class ANN1830(BaseRule):
     rule_id = "ANN1830"

@@ -103,6 +103,9 @@ class Validator:
             ANN0810(), # [WARNING] Invalid Genome Coverage/Coverage format
             ANN0820(), # [WARNING] Assembly Name required for eukaryotes
             ANN0830(), # [ERROR] Invalid ST_COMMENT qualifier value
+            ANN0875(), # [ERROR] ST_COMMENT items are not in the required order (autofix で並べ替え)
+            ANN0877(), # [WARNING] Sequencing Technology should be separated by '; ' (autofix)
+            ANN0878(), # [WARNING] Finishing Goal / Current Finishing Status are no longer used
             ANN0832(), # [WARNING] Organism name should not appear in /product
             ANN0834(), # [WARNING] Organism name should not appear in /strain or /isolate
             ANN0940(), # [ERROR] The REFERENCE status "Published Only in Database" is not allowed for TPA
@@ -134,6 +137,7 @@ class Validator:
             ANN1810(), # [ERROR] The clone qualifier value is not unique
             ANN1820(), # [ERROR] The submitter_seqid qualifier value must be unique
             ANN1830(), # [ERROR] Invalid submitter_seqid qualifier value format
+            ANN1840(), # [ERROR] submitter_seqid is only for WGS/TSA/TLS/CON
             ANN2530(), # [WARNING] Missing locus_tag
             ANN2540(), # [ERROR] Invalid locus tag prefix format
             ANN2542(), # [ERROR] Duplicate locus_tag found across different features
