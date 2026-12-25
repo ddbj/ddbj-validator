@@ -1,0 +1,7 @@
+=== Auto-Fix Confirmation ===
+
+[ Target: ST_COMMENT order ]
+  ANN0875_1.fail
+    1 entry: 'Assembly Name > Assembly Method > Coverage > Sequencing Technology' -> 'Assembly Method > Assembly Name > Coverage > Sequencing Technology' [Rule: ANN0875]
+  ANN0875_2.fail
+    1 entry: 'Assembly Method > Sequencing Technology > Coverage' -> 'Assembly Method > Coverage > Sequencing Technology' [Rule: ANN0875]

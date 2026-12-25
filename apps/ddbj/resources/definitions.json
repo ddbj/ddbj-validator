@@ -4686,6 +4686,15 @@
         "alternate_id": "JP0177, JP0178",
         "level": "error",
         "message": "Value not defined in controlled values 'tagset_id'."
+      },
+      "item_order": {
+        "Genome-Assembly-Data": ["Assembly Method", "Assembly Name", "Genome Coverage", "Sequencing Technology"],
+        "Assembly-Data": ["Assembly Method", "Assembly Name", "Coverage", "Sequencing Technology"]
+      },
+      "item_order_rule": {
+        "rule_id": "ANN0875",
+        "level": "error",
+        "message": "ST_COMMENT items are not in the required order."
       }
     },
     "Assembly Method": {
@@ -4695,11 +4704,11 @@
     "Genome Coverage": {
       "qualifier_type": "metadata_field",
       "max_length": 256,
-      "format_pattern": "^\\d+(\\.\\d+)?x$",
+      "format_pattern": "^(\\d+(\\.\\d+)?x|Unknown)$",
       "format_rule": {
         "rule_id": "ANN0185",
         "level": "error",
-        "message": "Genome Coverage must be a number followed by a lower-case 'x' (e.g. 12x)."
+        "message": "Genome Coverage must be a number followed by a lower-case 'x' (e.g. 12x), or 'Unknown'."
       }
     },
     "hold_date": {

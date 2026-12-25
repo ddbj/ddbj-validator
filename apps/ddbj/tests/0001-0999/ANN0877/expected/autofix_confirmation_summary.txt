@@ -1,0 +1,5 @@
+=== Auto-Fix Confirmation ===
+
+[ Target: Sequencing Technology ]
+  ANN0877_1.fail
+    1 entry, 1 feature, 1 qualifier: 'Illumina NovaSeq 6000, PacBio Revio' -> 'Illumina NovaSeq 6000; PacBio Revio' [Rule: ANN0877]

@@ -172,10 +172,21 @@ def write_autofix_to_file(ann_lines, updates, out_path):
     # 同じ行に同じ qualifier/値を足す add_qualifier が重複して渡っても 1 回しか書かないための記録。
     # COMMON テンプレートの source は全 entry へ複製されるため、提案が entry 数ぶん届きうる。
     added_qualifiers = set()
-    
+    # reorder_lines（ANN0875: ST_COMMENT の項目の並べ替え）: 書く位置の行番号 → 元の行番号。
+    # 入れ替える行はどれも「項目名と値だけの継続行」なので、行ごと差し替えればよい。
+    # 差し替えた後の行にも、ほかの update（値の置き換えなど）はふつうに当たる。
+    line_map = {}
+    for u in updates:
+        if u.get("action") == "reorder_lines":
+            for target, src in u.get("line_map", []):
+                line_map[int(target)] = int(src)
+
     with open(out_path, "w", encoding="utf-8", newline="\n") as fout:
         for line_no_0, line in enumerate(ann_lines):
             line_no = line_no_0 + 1
+            if line_no in line_map and 0 < line_map[line_no] <= len(ann_lines):
+                line = ann_lines[line_map[line_no] - 1]
+                update_count += 1
             clean_line = line.rstrip("\r\n")
 
             if not clean_line or clean_line.isspace():
