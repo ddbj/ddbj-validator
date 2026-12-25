@@ -4,7 +4,28 @@ from dateutil import parser, tz
 
 logger = logging.getLogger(__name__)
 
-_INSDC_DATE_PATTERN = re.compile(r"^(?:\d{4}(?:-\d{2}(?:-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?)?)?|(?:\d{2}-)?[A-Za-z]{3}-\d{4})(?:/(?:\d{4}(?:-\d{2}(?:-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?)?)?|(?:\d{2}-)?[A-Za-z]{3}-\d{4}))?$")
+# INSDC collection_date の 1 つの日付（範囲 "/" の片側）を部品から組み立てる。
+# 月・日・時・分・秒は値の範囲まで正規表現で書く（2026-01-33 や 2026-04-31 を弾く）。
+# INSDC は日付の範囲を許すので date オブジェクトへの変換はせず、文字列の形だけで判定する。
+# 2 月は 29 日まで通す（閏年かどうかは見ない）。月名は Jan..Dec の表記に限る（小文字は autofix で直す）。
+_DATE_YEAR = r"\d{4}"
+_DATE_MONTH = r"(?:0[1-9]|1[0-2])"
+_DATE_MONTH_DAY = (
+    r"(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])"  # 31 日の月
+    r"|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)"            # 30 日の月
+    r"|02-(?:0[1-9]|[12]\d))"                          # 2 月（29 日まで）
+)
+_DATE_TIME = (
+    r"T(?:[01]\d|2[0-3])(?::[0-5]\d(?::[0-5]\d(?:\.\d+)?)?)?"
+    r"(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?"
+)
+_DATE_MONTH_NAMES = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_DATE_MONTH_NAME = "(?:" + "|".join(_DATE_MONTH_NAMES) + ")"
+_DATE_ISO = rf"{_DATE_YEAR}(?:-(?:{_DATE_MONTH_DAY}(?:{_DATE_TIME})?|{_DATE_MONTH}))?"
+_DATE_DMY = rf"(?:(?:0[1-9]|[12]\d|3[01])-)?{_DATE_MONTH_NAME}-{_DATE_YEAR}"
+_DATE_ONE = rf"(?:{_DATE_ISO}|{_DATE_DMY})"
+INSDC_DATE_REGEX = rf"^{_DATE_ONE}(?:/{_DATE_ONE})?$"
+_INSDC_DATE_PATTERN = re.compile(INSDC_DATE_REGEX)
 # INSDC collection_date 形式パターン（ddbj definitions.json の format_pattern と同一）。
 # ddbj/biosample 共有の公開定数（biosample R0007/R0136 が ddbj と同じ判定を使うため）。
 INSDC_DATE_PATTERN = _INSDC_DATE_PATTERN
@@ -53,10 +74,26 @@ def _parse_and_format_date(val):
         logger.debug(f"Failed to parse date '{val}': {e}", exc_info=True)
         return None, None
 
+_MONTH_NAME_ANYCASE = re.compile(r"(?<![A-Za-z])(" + "|".join(_DATE_MONTH_NAMES) + r")(?![A-Za-z])", re.IGNORECASE)
+
+
+def _fix_month_name_case(val):
+    """月名の大文字小文字だけが違う場合（21-oct-1952）は表記を Oct に直す。直せなければ None。"""
+    fixed = _MONTH_NAME_ANYCASE.sub(lambda m: m.group(1).capitalize(), val)
+    if fixed != val and _INSDC_DATE_PATTERN.match(fixed):
+        return fixed
+    return None
+
+
 def fix_insdc_date(val):
     """単一または範囲の日付をINSDC形式に補正する"""
     val = str(val).strip()
     if not val: return val
+
+    # 月名の大文字小文字だけの違いは書式（DD-Mmm-YYYY）を保ったまま直す
+    case_fixed = _fix_month_name_case(val)
+    if case_fixed:
+        return case_fixed
         
     if '/' in val:
         parts = [p.strip() for p in val.split('/')]

@@ -1,0 +1,61 @@
+COMMON	SUBMITTER		ab_name	Mishima,H.
+			ab_name	Robertson,G.R.
+			contact	Hanako Mishima
+			email	mishima@ddbj.nig.ac.jp
+			institute	National Institute of Genetics
+			department	DNA Data Bank of Japan
+			country	Japan
+			state	Shizuoka
+			city	Mishima
+			street	Yata 1111
+			zip	411-8540
+	REFERENCE		title	Mouse Genome Sequencing
+			ab_name	Robertson,G.R.
+			ab_name	Mishima,H.
+			year	2026
+			status	Unpublished
+seq1	source	1..102	organism	Mus musculus
+			mol_type	genomic DNA
+			collection_date	2026-02-29
+			geo_loc_name	Japan:Shizuoka, Mishima
+			note	ANN1230 pass
+seq2	source	1..102	organism	Mus musculus
+			mol_type	genomic DNA
+			collection_date	2020-01/2020-03
+			geo_loc_name	Japan:Shizuoka, Mishima
+			note	ANN1230 pass
+seq3	source	1..102	organism	Mus musculus
+			mol_type	genomic DNA
+			collection_date	21-Oct-1952
+			geo_loc_name	Japan:Shizuoka, Mishima
+			note	ANN1230 pass
+seq4	source	1..102	organism	Mus musculus
+			mol_type	genomic DNA
+			collection_date	2026-01-33
+			geo_loc_name	Japan:Shizuoka, Mishima
+			note	ANN1230 fail
+seq5	source	1..102	organism	Mus musculus
+			mol_type	genomic DNA
+			collection_date	2026-04-31
+			geo_loc_name	Japan:Shizuoka, Mishima
+			note	ANN1230 fail
+seq6	source	1..102	organism	Mus musculus
+			mol_type	genomic DNA
+			collection_date	2026-13
+			geo_loc_name	Japan:Shizuoka, Mishima
+			note	ANN1230 fail
+seq7	source	1..102	organism	Mus musculus
+			mol_type	genomic DNA
+			collection_date	2026-01-31T24:00Z
+			geo_loc_name	Japan:Shizuoka, Mishima
+			note	ANN1230 fail
+seq8	source	1..102	organism	Mus musculus
+			mol_type	genomic DNA
+			collection_date	21-Abc-1952
+			geo_loc_name	Japan:Shizuoka, Mishima
+			note	ANN1230 fail
+seq9	source	1..102	organism	Mus musculus
+			mol_type	genomic DNA
+			collection_date	21-Oct-1952
+			geo_loc_name	Japan:Shizuoka, Mishima
+			note	ANN1230 fail
