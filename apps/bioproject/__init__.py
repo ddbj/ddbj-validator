@@ -1,2 +1,2 @@
 """BioProject validator（サブコマンド bioproject）。ddbj/biosample と独立にバージョン管理。"""
-__version__ = "1.1.6"
+__version__ = "1.1.7"
