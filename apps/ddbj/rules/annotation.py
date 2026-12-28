@@ -3397,6 +3397,70 @@ class ANN2545(BaseRule):
             results.append(self.feature_result(record, feature, msg, level=level, qualifier="locus_tag"))
         return results
 
+class ANN2546(BaseRule):
+    """ann に locus_tag があるのに、参照する BioSample のどれにも locus_tag_prefix が登録されていない（2026-12-25）。
+
+    NSUB004238 で、BioSample に prefix が無く ann が独自の prefix（EPS_00001）を使っていても何も出なかった。
+    ANN1130（biosample/sync.py）は BioSample の prefix が 1 つあるときの不一致しか見ず、
+    ANN2545 は DFAST 既定の 'LOCUS' しか見ないため。
+
+    - 参照する BioSample は entry の DBLINK、無ければ COMMON の DBLINK（ANN2545 と同じ）。
+    - bs_data に 1 つも無い（DBLINK に無い・DB に無い・権限が無い）entry は対象外（BioSample が確かめられない）。
+    - 'LOCUS' は ANN2545 が error を出すので数えない。
+    - ファイルごとに 1 件にまとめ、最初の locus_tag の行に出す。autofix はしない（-b で BioSample への追加候補が出る）。
+    """
+    rule_id = "ANN2546"
+    alternate_id = ""
+    target = "locus_tag"
+    description = "No locus_tag_prefix is registered in BioSample. Register the locus_tag prefix used in the annotation file in BioSample."
+    requires_rdb = True
+    is_file_level = True
+
+    def validate_file(self, records, context):
+        bs_data = getattr(context, "bs_data", None) or {}
+        common = records.get("COMMON")
+        helper = ANN2545()
+        common_samds = helper._samds(common) if common is not None else []
+
+        first = None          # (record, feature, tag)
+        count = 0
+        prefixes = []         # ann の prefix（出てきた順、重複なし）
+        samds_out = []        # prefix の無い BioSample（出てきた順、重複なし）
+        for entry_id, record in records.items():
+            if entry_id == "COMMON":
+                continue
+            samds = [s for s in (helper._samds(record) or common_samds) if s in bs_data]
+            if not samds or helper._bs_prefixes(samds, context):
+                continue
+            hit = False
+            for feature in self.get_features(record):
+                for tag in feature.qualifiers.get("locus_tag", []):
+                    tag = str(tag).strip()
+                    if not tag:
+                        continue
+                    prefix = tag.split('_')[0] if '_' in tag else ""
+                    if prefix == ANN2545.DFAST_DEFAULT_PREFIX:
+                        continue
+                    hit = True
+                    count += 1
+                    if first is None:
+                        first = (record, feature, tag)
+                    if prefix and prefix not in prefixes:
+                        prefixes.append(prefix)
+            if hit:
+                for s in samds:
+                    if s not in samds_out:
+                        samds_out.append(s)
+
+        if first is None:
+            return []
+        record, feature, tag = first
+        found = f"'{tag}'" + (f" and {count - 1} others" if count > 1 else "")
+        bs = ", ".join(f"'{s}'" for s in samds_out)
+        pre = (", prefix: " + ", ".join(f"'{p}'" for p in prefixes)) if prefixes else ""
+        msg = f"{self.description} (BioSample: {bs}{pre}, Found: {found})"
+        return [self.feature_result(record, feature, msg, level="error", qualifier="locus_tag")]
+
 class ANN2552(BaseRule):
     """locus_tag が同じ CDS と mRNA の location の整合（2026-10-23）。
 

@@ -143,6 +143,7 @@ class Validator:
             ANN2542(), # [ERROR] Duplicate locus_tag found across different features
             ANN2544(), # [WARNING] Invalid locus_tag length or digit format
             ANN2545(), # [WARNING/ERROR] DFAST default locus_tag prefix 'LOCUS'（BioSample の prefix が 1 つなら WARNING、無ければ ERROR）
+            ANN2546(), # [ERROR] locus_tag が有るのに参照する BioSample に locus_tag_prefix が無い（ignore 可）
             ANN2552(), # [WARNING] CDS and mRNA with the same locus_tag: strand differs or CDS outside mRNA
             ANN2553(), # [WARNING] CDS/mRNA sharing an identical exon have different locus_tag values
             ANN2555(), # [WARNING] Invalid CDS:mRNA or CDS:misc_feature ratio
