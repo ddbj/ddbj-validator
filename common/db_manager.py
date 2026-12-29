@@ -2,6 +2,13 @@ import os
 import psycopg2
 
 
+class DirectSqlDisabled(RuntimeError):
+    """`DDBJ_RECORD_API_ONLY` で業務 DB への直接 SQL を止めているときに投げる。
+
+    呼び出し側は既存の「取得失敗 → None（ルールをスキップ）」の経路で吸収する。
+    """
+
+
 def make_placeholders(n):
     """IN 句用のプレースホルダ文字列 `%s, %s, ...`（n 個）を生成する。"""
     return ', '.join(['%s'] * n)
@@ -48,6 +55,13 @@ class DatabaseManager:
     }
 
     def _get_conn(self, key, db_env_name, is_tax=False):
+        # 直接 SQL を使わないモード（B-2）では業務 DB に接続しない。新システムの DB は
+        # 現行スキーマ前提の SQL が通らないため、誤って現行 DB を引いて「存在しない」と
+        # 言わないよう、接続そのものを止める。taxonomy は新システムと無関係の参照データなので許す。
+        if not is_tax:
+            from common import record_api
+            if record_api.only():
+                raise DirectSqlDisabled(f"direct SQL is disabled by {record_api.ONLY_ENV} ({key})")
         if self._conns.get(key) is None:
             if is_tax:
                 db_name = os.environ.get("PGDATABASE") or os.environ.get("DDBJ_DB_NAME")

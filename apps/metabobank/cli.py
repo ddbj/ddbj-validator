@@ -107,6 +107,47 @@ def _fetch_existing_refs(context, sub):
             "metabobank BioSample existence fetch failed")
 
 
+def _fetch_refs_record_api_only(context, sub, account):
+    """`DDBJ_RECORD_API_ONLY`（直接 SQL を使わないモード）用: 実在と引用可否を record API の
+    ID 単位の問い合わせで取る（MB_IR0042 / MB_SR0051 と MB_IR0040 / 0041）。
+
+    BioSample 属性の突合（MB_SR0021-0023）は record API で引かないので None のまま＝スキップ。
+    account が無い（skip_auth）なら実在だけを取る。取れなければ None のまま＝スキップ。
+    """
+    from common.magetab import biosample as _bs
+    ref_bp = {v.strip().upper() for v in (sub.idf.get("Comment[BioProject]") if sub.idf else []) if v.strip()}
+    cols = _bs.ref_columns(context, default=("Comment[BioSample]", "Characteristics[biosample_accession]"))
+    ref_bs = {s.strip().upper() for s in _bs.referenced_samds(sub, cols) if s.strip()} if sub.sdrf else set()
+    if not ref_bp and not ref_bs:
+        return
+    cli_modes.db_checking("record-api", len(ref_bp | ref_bs), "reference")
+    acct = account if not context.skip_auth else None
+    existing, citable = record_api.resolve_refs(acct, ref_bp | ref_bs)
+    if existing is not None:
+        context.existing_bioprojects = existing & ref_bp
+        context.existing_biosamples = existing & ref_bs
+    if citable is not None:
+        context.account_bioprojects = citable & ref_bp
+        context.account_biosamples = citable & ref_bs
+
+
+def _fetch_db_refs(context, sub, account):
+    """DB 依存ルール用の参照情報を context へ。直接 SQL を使わないモード（B-2）なら record API だけ。"""
+    if record_api.only():
+        _fetch_refs_record_api_only(context, sub, account)
+        return
+    _fetch_biosample_attrs(context, sub, account)
+    # 実在判定（MB_IR0042 / MB_SR0051）は account を見ないので skip_auth でも取る。
+    _fetch_existing_refs(context, sub)
+    if not context.skip_auth:
+        # 引用可否（MB_IR0040/0041）は record-api があればそちらを使う。
+        # umbrella 除外と permitted を API 側が解決してくれるため。
+        if record_api.enabled():
+            _fetch_citable_from_api(context, account)
+        else:
+            _fetch_account_bioprojects(context, sub, account)
+
+
 def _fetch_citable_from_api(context, account):
     """MB_IR0040/0041 用: record-api から「その account が引用できる ID」を取得する。
 
@@ -233,16 +274,7 @@ def run(args):
     if not context.skip_db:
         cli_modes.reset_db_access_log()
         try:
-            _fetch_biosample_attrs(context, sub, args.account)
-            # 実在判定（MB_IR0042 / MB_SR0051）は account を見ないので skip_auth でも取る。
-            _fetch_existing_refs(context, sub)
-            if not context.skip_auth:
-                # 引用可否（MB_IR0040/0041）は record-api があればそちらを使う。
-                # umbrella 除外と permitted を API 側が解決してくれるため。
-                if record_api.enabled():
-                    _fetch_citable_from_api(context, args.account)
-                else:
-                    _fetch_account_bioprojects(context, sub, args.account)
+            _fetch_db_refs(context, sub, args.account)
         finally:
             # 取得が終わったら必ず接続を返す（gea / ddbj と同方針）。
             from common.db_manager import DatabaseManager

@@ -10,7 +10,7 @@ import datetime
 import re
 import sys
 
-from common import cli_modes
+from common import cli_modes, record_api
 from pathlib import Path
 
 from apps.bioproject.context import ValidationContext
@@ -124,7 +124,8 @@ def run(args):
     # Record はファイル名に PSUB を含まない（web api の一時ファイルも同様）。
     # 渡されなければファイル名から拾う、が従来の挙動。
     submission_id = args.submission_id or _psub_from_path(in_path)
-    account = args.account or (_account_from_psub(submission_id) if not skip_db else None)
+    account = args.account or (_account_from_psub(submission_id)
+                               if not skip_db and not record_api.only() else None)
     if not account:
         skip_auth = True
     context = ValidationContext(account=account, skip_db=skip_db, skip_ncbi=skip_ncbi, skip_auth=skip_auth)
@@ -161,7 +162,9 @@ def run(args):
                       if r.tax_id and str(r.tax_id).strip().isdigit()}
             if organisms:
                 _fetch_taxonomy(context, organisms, taxids)
-        if not context.skip_db:   # 内部 DB モードのみ: umbrella/locus_tag/重複 用メタ
+        # 内部 DB モードのみ: umbrella/locus_tag/重複 用メタ。直接 SQL を使わないモード
+        # （DDBJ_RECORD_API_ONLY）では引かない＝None のまま＝BP_R0004 / 0016 / 0021 はスキップ
+        if not context.skip_db and not record_api.only():
             _fetch_db_meta(context, submission, account)
         results = pre_errors + Validator(context).run(submission)
 

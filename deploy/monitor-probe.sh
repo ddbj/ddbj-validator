@@ -41,6 +41,9 @@ esac
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
 
+# 環境一覧（host_validator_names）。古いクローンで envs.sh が無くても止めない（迷子判定が従来どおりになるだけ）。
+if [ -f "$here/envs.sh" ]; then . "$here/envs.sh"; else host_validator_names() { :; }; fi
+
 # .env から値を1つ取り出す（compose.sh / update.sh と同じ方式）
 env_val() { sed -n "s/^$1=//p" "$here/.env" 2>/dev/null | tr -d '"' | head -1; }
 
@@ -108,9 +111,14 @@ if [ "$MODE" != "quick" ]; then
     # restart:unless-stopped で残り続け、STRAY_MIN_AGE 経過後に検出される。
     # 時刻は .StartedAt（unix 秒）を使う。.Created の文字列は date -d が解釈できず、
     # また消えかけのコンテナを inspect し直すと競合するため。
+    #
+    # このホストに置く他の環境（deploy/envs.sh。2026-12-29 から a012 に staging と
+    # new-staging が並ぶ）の validator は正規なので数えない。
+    legit=" ${VNAME} $(host_validator_names "$(hostname -s)") "
     stray_list="$(podman ps --format '{{.Names}} {{.Image}} {{.StartedAt}}' 2>/dev/null \
-        | grep 'ghcr.io/ddbj/ddbj-validator' | grep -v "^${VNAME} " \
-        | awk -v now="$(date +%s)" -v min="$STRAY_MIN_AGE" '$3+0 > 0 && (now - $3) >= min*60 {print $1}')"
+        | grep 'ghcr.io/ddbj/ddbj-validator' \
+        | awk -v now="$(date +%s)" -v min="$STRAY_MIN_AGE" -v legit="$legit" \
+            'index(legit, " " $1 " ") == 0 && $3+0 > 0 && (now - $3) >= min*60 {print $1}')"
     STRAY_VALIDATORS="$(printf '%s' "$stray_list" | grep -c . | tr -d ' ')"
     if [ "${STRAY_VALIDATORS:-0}" -ne 0 ]; then
         fail "stray_validator:${STRAY_VALIDATORS}($(printf '%s' "$stray_list" | paste -sd, -))"

@@ -31,7 +31,8 @@ export DDBJ_COMMIT
 env_val() { sed -n "s/^$1=//p" "$here/.env" | tr -d '"' | head -1; }
 
 # 環境ごとの compose project 名。コンテナ名は <project>_<service>_1 になるので、これで
-# staging/production を分離する。未設定なら podman-compose 既定（=ディレクトリ名 deploy）。
+# 環境（production / staging / new-production / new-staging / for-apps-dev。deploy/envs.sh）を分離する。
+# 未設定なら podman-compose 既定（=ディレクトリ名 deploy）。
 project="$(env_val DDBJ_COMPOSE_PROJECT)"
 project="${project:-deploy}"
 

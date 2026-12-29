@@ -107,13 +107,18 @@ def _fetch_db_meta(context, submission, account):
     def _try(label, fn):
         return cli_modes.warn_none(label, fn, "dra DB meta fetch failed")
 
-    dra_conn = _try("dra_conn", dm.get_dra_conn)
     ref_bp = {(o.study_ref or "").strip() for o in submission.experiments + submission.analyses if o.study_ref}
     ref_bs = {(e.sample_ref or "").strip() for e in submission.experiments if e.sample_ref}
     for a in submission.analyses:
         ref_bs.update(s.strip() for s in a.sample_refs)
     ref_drr = {d.strip() for a in submission.analyses for d in a.run_refs if d}
 
+    if record_api.only():
+        # 直接 SQL を使わないモード（B-2）。引用可否だけを record API の ID 単位の問い合わせで取り、
+        # center name（R0004）と登録済み object 名（R0009）は None のまま＝スキップ。
+        _fetch_citable_record_api_only(context, account, ref_bp, ref_bs, ref_drr)
+        return
+    dra_conn = _try("dra_conn", dm.get_dra_conn)
     cli_modes.db_checking("BioProject DB", len(ref_bp), "project")
     cli_modes.db_checking("BioSample DB", len(ref_bs), "sample")
     cli_modes.db_checking("DRA DB", len(ref_drr), "DRA Run")
@@ -122,6 +127,24 @@ def _fetch_db_meta(context, submission, account):
     context.account_biosamples = _fetch_account_biosamples(dm, dra_conn, account, ref_bs, _try)
     context.account_runs = _try("runs", lambda: db_meta.fetch_account_runs(dra_conn, account, ref_drr))
     context.account_object_names = _try("obj_names", lambda: db_meta.fetch_account_object_names(dra_conn, account))
+
+
+def _fetch_citable_record_api_only(context, account, ref_bp, ref_bs, ref_drr):
+    """`DDBJ_RECORD_API_ONLY` 用: 参照 BioProject / BioSample / Run のうち account が引用できるもの。
+
+    `/api/account/{account}/citable/check?ids=` は渡した ID だけを引くので、一覧の上限で
+    切れる（truncated）ことが無い。取れなければ None のまま＝スキップ。
+    """
+    refs = {r.upper() for r in ref_bp | ref_bs | ref_drr if r}
+    if not account or not refs:
+        return
+    cli_modes.db_checking("record-api", len(refs), "reference")
+    _existing, citable = record_api.resolve_refs(account, refs)
+    if citable is None:
+        return
+    context.account_bioprojects = citable & {x.upper() for x in ref_bp}
+    context.account_biosamples = citable & {x.upper() for x in ref_bs}
+    context.account_runs = citable & {x.upper() for x in ref_drr}
 
 
 def _fetch_account_bioprojects(dm, dra_conn, account, ref_bp, _try):

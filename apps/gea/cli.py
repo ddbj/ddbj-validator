@@ -9,7 +9,7 @@ import datetime
 import re
 import sys
 
-from common import cli_modes
+from common import cli_modes, record_api
 from pathlib import Path
 
 from apps.gea.context import ValidationContext
@@ -79,6 +79,9 @@ def _account_from_gea_accession(egead):
     """ESUB/E-GEAD から submitter_id（account）を内部 GEA DB(dordb) で解決。失敗時 None。"""
     if not egead:
         return None
+    if record_api.only():
+        # 直接 SQL を使わないモード（B-2）は record API の /api/id/{id}/submitter で
+        return record_api.fetch_account(egead)
     try:
         from common.db_manager import DatabaseManager
         from apps.gea import db_meta as gea_db
@@ -187,6 +190,43 @@ def _fetch_account_refs(context, sub, account):
             "dra_exp_lib", lambda: gea_db.fetch_dra_experiment_library(dra_conn, ref_drx))
 
 
+def _fetch_refs_record_api_only(context, sub, account):
+    """`DDBJ_RECORD_API_ONLY`（直接 SQL を使わないモード）用: 参照 BioProject / BioSample / Run の
+    実在（GEA_REF0009）と引用可否（GEA_REF0002）を record API の ID 単位の問い合わせで取る。
+
+    record API で引かないもの（BioSample 属性の突合 GEA_BS*、ADF の GEA_REF0005、
+    DRA submission との対応 GEA_REF0003 / 0004、DRX の library 突合 GEA_LC0004）は None のまま＝スキップ。
+    account が無い（skip_auth）なら実在だけを取る。
+    """
+    def _sdrf_vals(col):
+        out = set()
+        if sub.sdrf:
+            for i in sub.sdrf.col_indices(col):
+                for row in sub.sdrf.rows:
+                    v = (row[i] if i < len(row) else "").strip().upper()
+                    if v:
+                        out.add(v)
+        return out
+
+    ref_bp = {v.strip().upper() for v in (sub.idf.get("Comment[BioProject]") if sub.idf else []) if v.strip()}
+    ref_bs = _sdrf_vals("Comment[BioSample]")
+    ref_drr = _sdrf_vals("Comment[SRA_RUN]")
+    refs = ref_bp | ref_bs | ref_drr
+    if not refs:
+        return
+    cli_modes.db_checking("record-api", len(refs), "reference")
+    acct = account if not context.skip_auth else None
+    existing, citable = record_api.resolve_refs(acct, refs)
+    if existing is not None:
+        context.existing_bioprojects = existing & ref_bp
+        context.existing_biosamples = existing & ref_bs
+        context.existing_runs = existing & ref_drr
+    if citable is not None:
+        context.account_bioprojects = citable & ref_bp
+        context.account_biosamples = citable & ref_bs
+        context.account_runs = citable & ref_drr
+
+
 def _write_fixed(sub, out_dir, results, context):
     """autofix: fixed/ に IDF/SDRF を書き出す（blank_before 整形＋日付/null 補正＋BioSample 同期）。"""
     from apps.gea.defs import load_definitions
@@ -267,10 +307,14 @@ def run(args):
     if not context.skip_db:
         cli_modes.reset_db_access_log()
         try:
-            _fetch_db_submission_type(context, sub, gea_accession)   # IDF に無ければ DB の submission type
-            _fetch_biosample_attrs(context, sub, account)            # BS 突合（requires_rdb）
-            if not context.skip_auth:                                # 認証系 REF は auth 有効時のみ
-                _fetch_account_refs(context, sub, account)
+            if record_api.only():
+                # 直接 SQL を使わないモード（B-2）。record API で引けるものだけ取る。
+                _fetch_refs_record_api_only(context, sub, account)
+            else:
+                _fetch_db_submission_type(context, sub, gea_accession)   # IDF に無ければ DB の submission type
+                _fetch_biosample_attrs(context, sub, account)            # BS 突合（requires_rdb）
+                if not context.skip_auth:                                # 認証系 REF は auth 有効時のみ
+                    _fetch_account_refs(context, sub, account)
         finally:
             # 取得が終わったら必ず接続を返す。ルールは context に積んだ値しか見ないので
             # ここで閉じてよい。閉じないと 1 プロセスで複数回検証したとき接続が溜まる（ddbj と同方針）。
