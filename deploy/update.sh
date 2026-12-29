@@ -2,7 +2,8 @@
 # コンテナ差し替え（更新）ラッパ。手打ちの手順をまとめ、順番間違い・走行中 rm を防ぐ。
 #
 # やること（対象は引数で選ぶ）:
-#   1) git pull --ff-only            … 最新コード＋version を取得
+#   1) git pull --ff-only            … 最新コード＋version を取得（環境の確認より先。update.sh / envs.sh が
+#                                       変わっていれば新しい版で実行し直す）
 #   2) validator … compose.sh pull validator → rm -f → up -d（版は pyproject に自動追従＝latest v）
 #      web       … compose.sh build web       → rm -f → up -d（このリポジトリのコードで rebuild）
 #   3) 差し替え後に稼働確認＋/health
@@ -47,6 +48,25 @@ DATA_DIR_HOST="$(env_val DDBJ_DATA_DIR_HOST)"
 PROJECT="$(env_val DDBJ_COMPOSE_PROJECT)"; PROJECT="${PROJECT:-deploy}"
 VALIDATOR="$(env_val DDBJ_VALIDATOR_NAME)"; VALIDATOR="${VALIDATOR:-ddbj-validator}"
 WEB="${PROJECT}_web_1"          # podman-compose は <project>_<service>_<n> で命名する
+
+# 1) git pull（環境の確認より先に行う）
+# 確認のほうを先にすると、確認の中身（deploy/envs.sh・このファイル）を変えたリリースで、
+# 古い確認が新しい環境を「取り違え」として止める（2026-12-29、new-staging / new-production /
+# for-apps-dev の初回で発生）。pull は git の更新だけなので、別環境の clone で走っても害は無い。
+# このファイルか envs.sh が更新されたら、新しい版で実行し直す（--skip-pull を付けるのでループしない）。
+if [ -z "$skip_pull" ]; then
+  echo "==> git pull --ff-only"
+  before="$(git -C "$here/.." rev-parse HEAD)"
+  git -C "$here/.." pull --ff-only
+  after="$(git -C "$here/.." rev-parse HEAD)"
+  if [ "$before" != "$after" ] && \
+     ! git -C "$here/.." diff --quiet "$before" "$after" -- deploy/update.sh deploy/envs.sh; then
+    echo "==> update.sh / envs.sh が更新されたので、新しい版で実行し直します"
+    exec bash "$here/update.sh" "$mode" --skip-pull
+  fi
+else
+  echo "==> git pull はスキップ（--skip-pull）"
+fi
 
 # --- 実行中のクローンとホストの対応チェック -----------------------------------
 # /home/w3const は a011 と a012 で共有（lustre）なので、両ホストから全クローン
@@ -106,14 +126,6 @@ abort_if_busy() {
     exit 1
   fi
 }
-
-# 1) git pull
-if [ -z "$skip_pull" ]; then
-  echo "==> git pull --ff-only"
-  git -C "$here/.." pull --ff-only
-else
-  echo "==> git pull はスキップ（--skip-pull）"
-fi
 
 ver="$(sed -n 's/^version *= *"\(.*\)".*/\1/p' "$here/../pyproject.toml" | head -1)"
 echo "==> 対象 version: ${ver:-（取得失敗）}"
