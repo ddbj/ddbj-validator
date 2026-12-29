@@ -1891,23 +1891,31 @@ class ANN1250(BaseRule):
     requires_rdb = False
     is_file_level = False
 
+    def _country_tables(self, cv_terms):
+        """(missing_reporting_terms, 有効な国名, 小文字 → 正しい国名)。エントリごとに作り直さないよう cv_terms ごとに 1 つ持つ。"""
+        if getattr(self, "_tables_of", None) is not cv_terms:
+            # missing_reporting_terms は厳密一致
+            missing_reporting_terms = set(cv_terms.get("missing_reporting_terms", []))
+
+            # 妥当性判定は countries + historical_countries の和集合に対して行う
+            # （historical 国名も有効な国名として扱う）。
+            exact_countries = cv_terms.get("countries", [])
+            historical_countries = cv_terms.get("historical_countries", [])
+            valid_set = set(exact_countries) | set(historical_countries)
+            # case 補正の autofix は countries / historical_countries の両方を ANN1250 でまとめて担当する。
+            # （historical 国名の case 補正もここで autofix する。ANN3260 は warning のみで autofix しない。）
+            countries_lower_map = {c.lower(): c for c in exact_countries}
+            # 通常国名と重複する場合は通常国名を優先するため setdefault で追加する。
+            for c in historical_countries:
+                countries_lower_map.setdefault(c.lower(), c)
+
+            self._tables = (missing_reporting_terms, valid_set, countries_lower_map)
+            self._tables_of = cv_terms
+        return self._tables
+
     def validate(self, record, context):
         results = []
-        
-        # missing_reporting_terms は厳密一致
-        missing_reporting_terms = set(context.cv_terms.get("missing_reporting_terms", []))
-        
-        # 妥当性判定は countries + historical_countries の和集合に対して行う
-        # （historical 国名も有効な国名として扱う）。
-        exact_countries = context.cv_terms.get("countries", [])
-        historical_countries = context.cv_terms.get("historical_countries", [])
-        valid_set = set(exact_countries) | set(historical_countries)
-        # case 補正の autofix は countries / historical_countries の両方を ANN1250 でまとめて担当する。
-        # （historical 国名の case 補正もここで autofix する。ANN3260 は warning のみで autofix しない。）
-        countries_lower_map = {c.lower(): c for c in exact_countries}
-        # 通常国名と重複する場合は通常国名を優先するため setdefault で追加する。
-        for c in historical_countries:
-            countries_lower_map.setdefault(c.lower(), c)
+        missing_reporting_terms, valid_set, countries_lower_map = self._country_tables(context.cv_terms)
 
         for feature in self.get_features(record):
             if "geo_loc_name" in feature.qualifiers:
@@ -2991,6 +2999,10 @@ class ANN2100(BaseRule):
         for feature in self.get_features(record):
             if feature.location and hasattr(feature.location, 'parts') and len(feature.location.parts) > 1:
                 parts = feature.location.parts
+                # 終わりと始まりが一致するところが無ければ、組み合わせを調べない（exon が多いと遅い）
+                starts = {int(p.start) for p in parts}
+                if not any(int(p.end) in starts for p in parts):
+                    continue
                 found_adjacent = False
                 
                 for i in range(len(parts)):
@@ -4398,6 +4410,10 @@ class ANTICODON_VALIDATOR(BaseRule):
         
     def validate(self, record, context):
         results = []
+        # tRNA が無ければ、下の表をエントリごとに作らない
+        if not self.get_features(record, "tRNA"):
+            return results
+
         transl_table_id = get_expected_transl_table(record, context.tax_data) or 1
         
         amino_acids = context.cv_terms.get("amino_acids", {}) if context.cv_terms else {}

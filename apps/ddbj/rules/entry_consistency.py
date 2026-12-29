@@ -8,6 +8,25 @@ logger = logging.getLogger(__name__)
 # エントリ名が空のまま比較結果に出ると空白だけのメッセージになるため、表示用の代替文字列
 _NO_NAME = "(no entry name)"
 
+# str.splitlines が行末として扱う文字
+_LINE_BREAKS = "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"
+
+
+def fasta_entry_names(content):
+    """'>' で始まる行のエントリ名を順に返す。
+
+    splitlines で全行に分けて見るのと同じ結果。配列の行が大半なので '>' だけを探す（2026-12-29）。
+    """
+    names = []
+    pos = content.find(">")
+    while pos >= 0:
+        if pos == 0 or content[pos - 1] in _LINE_BREAKS:
+            end = content.find("\n", pos)
+            line = content[pos:end if end >= 0 else len(content)].splitlines()[0]
+            names.append(fasta_entry_name(line))
+        pos = content.find(">", pos + 1)
+    return names
+
 class ENTRY_CONSISTENCY_VALIDATOR(BaseRule):
     rule_id = "ENTRY_CONSISTENCY_MASTER"
     non_ignorable_ids = frozenset({"AXS0060", "AXS0070", "ANN0120", "SEQ0110"})  # 表の Internal ignore: false（公開を止める error）
@@ -28,9 +47,7 @@ class ENTRY_CONSISTENCY_VALIDATOR(BaseRule):
         fasta_entries = []
         if fasta_content is not None:
             # 前処理済みの内容がメモリ上にあるのでディスクから読み直さない
-            for line in fasta_content.splitlines():
-                if line.startswith(">"):
-                    fasta_entries.append(fasta_entry_name(line))
+            fasta_entries = fasta_entry_names(fasta_content)
         else:
             try:
                 with open(seq_path, 'r', encoding='utf-8') as f:

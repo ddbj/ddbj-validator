@@ -21,8 +21,20 @@ class LocationOrderError(LocationParseError):
     pass
 
 
+# 開始が 0 で始まらない「数字..数字」。location の大半はこの形
+_SIMPLE_RANGE = re.compile(r"([1-9][0-9]{0,17})\.\.([1-9][0-9]{0,17})")
+
+
 def _parse_location_string(loc_str, seq_length=0, default_strand=1):
     if not loc_str: return None
+
+    # 単純な範囲は下の検査に掛かるものが無いので、先に返す（2026-12-29）。
+    # 開始 > 終了はエラーの出し方を変えないよう、下の処理に任せる
+    simple = _SIMPLE_RANGE.fullmatch(loc_str)
+    if simple:
+        start, end = int(simple[1]), int(simple[2])
+        if start <= end:
+            return FeatureLocation(ExactPosition(start - 1), ExactPosition(end), strand=default_strand)
     
     # 外部参照アクセッション（例: AB000001.1:）の数値を誤検知しないよう一時的に除外
     loc_no_acc = re.sub(r'[a-zA-Z0-9_.]+:', '', loc_str)

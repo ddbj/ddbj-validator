@@ -285,9 +285,9 @@ class SEQ5020(BaseRule):
             if entry_id == "COMMON":
                 continue
 
-            seq_str = str(record.seq).lower()
-            starts_with_n = seq_str.startswith("n")
-            ends_with_n = seq_str.endswith("n")
+            # 両端の 1 文字だけを見る（配列全体を小文字にしない）
+            starts_with_n = str(record.seq[:1]) in ("n", "N")
+            ends_with_n = str(record.seq[-1:]) in ("n", "N")
 
             if not (starts_with_n or ends_with_n):
                 continue
