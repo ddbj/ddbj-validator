@@ -49,33 +49,47 @@ VALIDATOR="$(env_val DDBJ_VALIDATOR_NAME)"; VALIDATOR="${VALIDATOR:-ddbj-validat
 WEB="${PROJECT}_web_1"          # podman-compose は <project>_<service>_<n> で命名する
 
 # --- 実行中のクローンとホストの対応チェック -----------------------------------
-# /home/w3const は a011 と a012 で共有（lustre）なので、両ホストから両方のクローン
-# （~/ddbj-validator-api-production と ~/ddbj-validator-api-staging）が見える。
+# /home/w3const は a011 と a012 で共有（lustre）なので、両ホストから全クローン
+# （~/ddbj-validator-api-production / -staging / -new-production / -new-staging）が見える。
 # 別環境のクローンで実行すると、そのホストに「別環境名の validator コンテナ」が新しく
 # 作られ、web が実際に exec する本来の名前のコンテナは旧版のまま残る。つまり
 # 「版を上げたつもりで上がっていない」状態になる（2026-08 に実際に発生）。
 # compose.sh のガードは 1 つの .env 内の整合しか見ないためこれを検知できない。ここで止める。
+# 2026-12-29 から 1 ホストに複数の環境を置く（deploy/envs.sh）。ホストに許す環境・
+# 動かすユーザ・コンテナ名の 3 点を見る。
+. "$here/envs.sh"
 ENV_NAME="$(env_val DDBJ_ENV)"
-case "$(hostname -s)" in
-    a011) EXPECTED_ENV="production" ;;
-    a012) EXPECTED_ENV="staging" ;;
-    *)    EXPECTED_ENV="" ;;        # 未知のホストでは判定しない（警告のみ）
-esac
-if [ -z "$ENV_NAME" ]; then
-    echo "!! deploy/.env の DDBJ_ENV が読めません。環境の取り違えを検査できません。" >&2
-elif [ -z "$EXPECTED_ENV" ]; then
-    echo "[WARN] このホスト（$(hostname -s)）に対応する環境が未定義です。DDBJ_ENV=${ENV_NAME} として続行します。" >&2
-elif [ "$ENV_NAME" != "$EXPECTED_ENV" ]; then
+HOST="$(hostname -s)"
+ALLOWED_ENVS="$(host_envs "$HOST")"
+abort_env() {
     echo "" >&2
     echo "!! 環境の取り違えです。中止します。" >&2
-    echo "   ホスト $(hostname -s) は ${EXPECTED_ENV} 環境ですが、いま実行しているクローンは" >&2
-    echo "   DDBJ_ENV=${ENV_NAME}（$(cd "$here/.." && pwd)）です。" >&2
-    echo "   このまま実行すると ${ENV_NAME} 名のコンテナがこのホストに作られ、${EXPECTED_ENV} の" >&2
-    echo "   validator は旧版のまま残ります（版が上がったつもりで上がらない）。" >&2
-    echo "" >&2
-    echo "   正しい実行場所: ~/ddbj-validator-api-${EXPECTED_ENV}/deploy" >&2
+    printf '   %s\n' "$@" >&2
+    echo "   いま実行しているクローン: $(cd "$here/.." && pwd)（DDBJ_ENV=${ENV_NAME}）" >&2
     echo "" >&2
     exit 1
+}
+if [ -z "$ENV_NAME" ]; then
+    echo "!! deploy/.env の DDBJ_ENV が読めません。環境の取り違えを検査できません。" >&2
+elif [ -z "$ALLOWED_ENVS" ]; then
+    echo "[WARN] このホスト（${HOST}）に対応する環境が未定義です。DDBJ_ENV=${ENV_NAME} として続行します。" >&2
+else
+    case " $ALLOWED_ENVS " in
+        *" $ENV_NAME "*) ;;
+        *) abort_env "ホスト ${HOST} で動かす環境は ${ALLOWED_ENVS} のどれかですが、DDBJ_ENV=${ENV_NAME} です。" \
+                     "このまま実行すると ${ENV_NAME} 名のコンテナがこのホストに作られ、本来のホストの" \
+                     "validator は旧版のまま残ります（版が上がったつもりで上がらない）。" ;;
+    esac
+    want_user="$(env_user "$ENV_NAME")"
+    if [ "$(id -un)" != "$want_user" ]; then
+        abort_env "DDBJ_ENV=${ENV_NAME} はユーザ ${want_user} で動かす環境ですが、いまのユーザは $(id -un) です。" \
+                  "正しい実行場所: ~${want_user}/ddbj-validator-api-${ENV_NAME}/deploy"
+    fi
+    want_name="$(env_validator_name "$ENV_NAME")"
+    if [ "$VALIDATOR" != "$want_name" ]; then
+        abort_env "DDBJ_ENV=${ENV_NAME} の validator コンテナ名は ${want_name} ですが、" \
+                  "deploy/.env の DDBJ_VALIDATOR_NAME は ${VALIDATOR} です。"
+    fi
 fi
 
 # validator に sleep infinity 以外のプロセスがあれば「検証中」。
@@ -138,13 +152,17 @@ podman inspect "$VALIDATOR" --format 'validator image={{.ImageName}}' 2>/dev/nul
 podman inspect "$WEB"       --format 'web       image={{.ImageName}}' 2>/dev/null || true
 
 # 別環境名の validator が動いていれば知らせる（過去の誤実行で作られた残骸の可能性）。
+# このホストに置く他の環境（deploy/envs.sh）の validator は正規なので数えない。
 # STRAY_MIN_AGE 分より新しいものは無視する。release.sh のテストが `podman run --rm`
 # （--name 無し＝ランダム名）で使い捨ての validator を秒単位に作るため、これを拾うと
 # リリース中は毎回この警告が出る（monitor-probe.sh の stray 判定と同じ理由）。
 STRAY_MIN_AGE="${STRAY_MIN_AGE:-5}"
+# このホストで正規に動く他の環境（deploy/envs.sh。a012 の staging と new-staging など）も除く。
+legit=" ${VALIDATOR} $(host_validator_names "$HOST") "
 stray="$(podman ps --format '{{.Names}} {{.Image}} {{.StartedAt}}' 2>/dev/null \
-    | grep 'ghcr.io/ddbj/ddbj-validator' | grep -v "^${VALIDATOR} " \
-    | awk -v now="$(date +%s)" -v min="$STRAY_MIN_AGE" '$3+0 > 0 && (now - $3) >= min*60 {$3=""; print}' || true)"
+    | grep 'ghcr.io/ddbj/ddbj-validator' \
+    | awk -v now="$(date +%s)" -v min="$STRAY_MIN_AGE" -v legit="$legit" \
+        'index(legit, " " $1 " ") == 0 && $3+0 > 0 && (now - $3) >= min*60 {$3=""; print}' || true)"
 if [ -n "$stray" ]; then
     echo "" >&2
     echo "[WARN] このホストで別名の validator コンテナが動いています（誤実行の残骸の可能性）:" >&2

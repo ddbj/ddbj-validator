@@ -16,7 +16,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from common import cli_modes
+from common import cli_modes, record_api
 from apps.biosample.context import ValidationContext
 from apps.biosample import xml_reader, tsv_to_xml, record_reader, autofix
 from apps.biosample.validator import Validator, autocleanup
@@ -176,8 +176,9 @@ def _fetch_references(context, submission):
     if not context.skip_auth and context.account:
         _fetch_account(context, submission)
 
-    # biosample DB 登録済み locus_tag_prefix 取得（R0091。内部DB モードのみ）
-    if not context.skip_db:
+    # biosample DB 登録済み locus_tag_prefix 取得（R0091。内部DB モードのみ。
+    # 直接 SQL を使わないモードでは引かない＝空のまま＝重複なし扱い）
+    if not context.skip_db and not record_api.only():
         _fetch_registered_prefixes(context, submission)
 
 
@@ -267,7 +268,9 @@ def run(args):
     if not context.account and submission.account:
         context.account = submission.account
     # account を特定できない場合は認証系ルール（requires_auth）をスキップ（誤検出防止。ddbj/dra と同方針）
-    if not context.account:
+    # 直接 SQL を使わないモード（DDBJ_RECORD_API_ONLY）も同じ。所属判定（authorized_*）は直接 SQL で
+    # しか引いておらず、空集合のまま認証系ルールを動かすと参照が全部「所属していない」になる。
+    if not context.account or record_api.only():
         context.skip_auth = True
 
     # autocleanup は外部参照の取得より前（きれいにした organism / host で Taxonomy を引く）。
