@@ -49,4 +49,7 @@ fi
 
 echo "compose.sh: DDBJ_VALIDATOR_TAG=${DDBJ_VALIDATOR_TAG}（pyproject.toml より自動取得）" >&2
 echo "compose.sh: compose project=${project} / validator=${vname:-ddbj-validator}" >&2
-exec podman-compose -p "$project" --env-file "$here/.env" "$@"
+# -f で compose ファイルを明示する。無いと podman-compose は cwd から探すので、deploy/ の外
+# （例 `cd ~/ddbj-validator-api-staging && deploy/update.sh both`）で実行すると
+# 「no compose.yaml, docker-compose.yml or container-compose.yml file found」で止まる（2026-12-29）。
+exec podman-compose -f "$here/podman-compose.yml" -p "$project" --env-file "$here/.env" "$@"
