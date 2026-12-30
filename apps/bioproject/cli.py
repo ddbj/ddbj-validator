@@ -81,13 +81,24 @@ def _fetch_db_meta(context, submission, account):
         umbrella_refs = {a for r in submission.records for a in r.umbrella_member_ids if a}
         samds = {(lt.get("biosample_id") or "").strip()
                  for r in submission.records for lt in r.locus_tags if lt.get("biosample_id")}
-        cli_modes.db_checking("BioProject DB", len(umbrella_refs), "umbrella project")
-        cli_modes.db_checking("BioSample DB", len(samds), "sample")
-        context.umbrella_ok = (db_meta.fetch_umbrella_accessions(dm.get_bp_conn(), umbrella_refs)
-                               if umbrella_refs else set())
-        context.bs_locus_prefix = (db_meta.fetch_biosample_locus_prefix(dm.get_bs_conn(), samds)
-                                   if samds else {})
-        if account:
+        # umbrella（R0016）と SAMD の locus_tag_prefix（R0021）は record API を既定にし、
+        # 取れなければ直接 SQL に戻す（直接 SQL を使わないモードでは戻さず None＝スキップ）。
+        only = record_api.only()
+        api = record_api.enabled()
+        if umbrella_refs:
+            cli_modes.db_checking("record-api" if api else "BioProject DB", len(umbrella_refs), "umbrella project")
+        if samds:
+            cli_modes.db_checking("record-api" if api else "BioSample DB", len(samds), "sample")
+        umb = record_api.umbrella_accessions(umbrella_refs) if api and umbrella_refs else None
+        pfx = record_api.biosample_ltag_prefixes(samds) if api and samds else None
+        if umbrella_refs and umb is None and not only:
+            umb = db_meta.fetch_umbrella_accessions(dm.get_bp_conn(), umbrella_refs)
+        if samds and pfx is None and not only:
+            pfx = db_meta.fetch_biosample_locus_prefix(dm.get_bs_conn(), samds)
+        context.umbrella_ok = umb if umbrella_refs else set()
+        context.bs_locus_prefix = pfx if samds else {}
+        # 重複（R0004）は record API に title / description の一覧が無い（依頼中）ので直接 SQL のみ
+        if account and not only:
             context.project_names = db_meta.fetch_account_project_names(dm.get_bp_conn(), account)
     except Exception as e:
         print(f"[WARN] bioproject DB meta fetch failed: {e}", file=sys.stderr)
@@ -102,6 +113,14 @@ def _psub_from_path(in_path):
 def _account_from_psub(psub):
     """PSUB から submitter_id（account）を内部 BioProject DB で解決。失敗時 None。"""
     if not psub:
+        return None
+    # record API（/api/id/{id}/submitter）を既定にする。取れなければ直接 SQL に戻す
+    # （直接 SQL を使わないモードでは戻さない）。
+    if record_api.enabled():
+        acct = record_api.fetch_account(psub)
+        if acct or record_api.only():
+            return acct
+    elif record_api.only():
         return None
     try:
         from common.db_manager import DatabaseManager
@@ -124,8 +143,7 @@ def run(args):
     # Record はファイル名に PSUB を含まない（web api の一時ファイルも同様）。
     # 渡されなければファイル名から拾う、が従来の挙動。
     submission_id = args.submission_id or _psub_from_path(in_path)
-    account = args.account or (_account_from_psub(submission_id)
-                               if not skip_db and not record_api.only() else None)
+    account = args.account or (_account_from_psub(submission_id) if not skip_db else None)
     if not account:
         skip_auth = True
     context = ValidationContext(account=account, skip_db=skip_db, skip_ncbi=skip_ncbi, skip_auth=skip_auth)
@@ -162,9 +180,9 @@ def run(args):
                       if r.tax_id and str(r.tax_id).strip().isdigit()}
             if organisms:
                 _fetch_taxonomy(context, organisms, taxids)
-        # 内部 DB モードのみ: umbrella/locus_tag/重複 用メタ。直接 SQL を使わないモード
-        # （DDBJ_RECORD_API_ONLY）では引かない＝None のまま＝BP_R0004 / 0016 / 0021 はスキップ
-        if not context.skip_db and not record_api.only():
+        # 内部 DB モードのみ: umbrella/locus_tag/重複 用メタ（record API を既定、無ければ直接 SQL）。
+        # 直接 SQL を使わないモード（DDBJ_RECORD_API_ONLY）では重複（BP_R0004）だけスキップ
+        if not context.skip_db:
             _fetch_db_meta(context, submission, account)
         results = pre_errors + Validator(context).run(submission)
 

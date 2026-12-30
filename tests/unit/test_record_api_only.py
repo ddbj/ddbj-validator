@@ -183,16 +183,18 @@ def _mb_sub(bioprojects=(), biosamples=()):
 
 
 def _fake_resolve(existing, citable):
+    """record_api.check_refs の代わり（authorized は citable と同じにする）。"""
     def f(account, ids):
         ids = {i.upper() for i in ids}
-        return existing & ids, (citable & ids if account else None)
+        c = citable & ids if account else None
+        return record_api.RefCheck(existing & ids, c, c, {})
     return f
 
 
 def test_mb_fills_existing_and_citable(only, monkeypatch):
     from apps.metabobank import cli
     from apps.metabobank.context import ValidationContext
-    monkeypatch.setattr(only, "resolve_refs", _fake_resolve({"PRJDB1", "SAMD1"}, {"PRJDB1"}))
+    monkeypatch.setattr(only, "check_refs", _fake_resolve({"PRJDB1", "SAMD1"}, {"PRJDB1"}))
     # 直接 SQL の経路を通ったら失敗にする
     monkeypatch.setattr(cli, "_fetch_biosample_attrs", lambda *a: pytest.fail("direct SQL"))
     monkeypatch.setattr(cli, "_fetch_existing_refs", lambda *a: pytest.fail("direct SQL"))
@@ -206,7 +208,7 @@ def test_mb_fills_existing_and_citable(only, monkeypatch):
 def test_mb_skip_auth_fills_existing_only(only, monkeypatch):
     from apps.metabobank import cli
     from apps.metabobank.context import ValidationContext
-    monkeypatch.setattr(only, "resolve_refs", _fake_resolve({"PRJDB1"}, {"PRJDB1"}))
+    monkeypatch.setattr(only, "check_refs", _fake_resolve({"PRJDB1"}, {"PRJDB1"}))
     ctx = ValidationContext(account=None, skip_db=False, skip_ncbi=True, skip_auth=True)
     cli._fetch_db_refs(ctx, _mb_sub(["PRJDB1"]), None)
     assert ctx.existing_bioprojects == {"PRJDB1"}
@@ -216,7 +218,7 @@ def test_mb_skip_auth_fills_existing_only(only, monkeypatch):
 def test_mb_api_failure_leaves_none(only, monkeypatch):
     from apps.metabobank import cli
     from apps.metabobank.context import ValidationContext
-    monkeypatch.setattr(only, "resolve_refs", lambda a, i: (None, None))
+    monkeypatch.setattr(only, "check_refs", lambda a, i: None)
     ctx = ValidationContext(account="acct", skip_db=False, skip_ncbi=True, skip_auth=False)
     cli._fetch_db_refs(ctx, _mb_sub(["PRJDB1"], ["SAMD1"]), "acct")
     assert getattr(ctx, "existing_bioprojects", None) is None
@@ -242,9 +244,9 @@ def _gea_sub(prjdb="PRJDB1", samd="SAMD1", drr="DRR1", adf="A-GEAD-1"):
 def test_gea_fills_existing_and_citable(only, monkeypatch):
     from apps.gea import cli
     from apps.gea.context import ValidationContext
-    monkeypatch.setattr(only, "resolve_refs", _fake_resolve({"PRJDB1", "SAMD1"}, {"PRJDB1", "SAMD1"}))
+    monkeypatch.setattr(only, "check_refs", _fake_resolve({"PRJDB1", "SAMD1"}, {"PRJDB1", "SAMD1"}))
     ctx = ValidationContext(account="acct", skip_db=False, skip_ncbi=True, skip_auth=False)
-    cli._fetch_refs_record_api_only(ctx, _gea_sub(), "acct")
+    cli._fetch_refs_record_api(ctx, _gea_sub(), "acct")
     assert ctx.existing_bioprojects == {"PRJDB1"}
     assert ctx.existing_biosamples == {"SAMD1"}
     assert ctx.existing_runs == set()           # DRR1 は存在しない → GEA_REF0009
@@ -258,10 +260,10 @@ def test_gea_ref0009_fires_only_for_missing(only, monkeypatch):
     from apps.gea import cli
     from apps.gea.context import ValidationContext
     from apps.gea.rules.reference_db import GEA_REF0009
-    monkeypatch.setattr(only, "resolve_refs", _fake_resolve({"PRJDB1", "SAMD1"}, set()))
+    monkeypatch.setattr(only, "check_refs", _fake_resolve({"PRJDB1", "SAMD1"}, set()))
     ctx = ValidationContext(account=None, skip_db=False, skip_ncbi=True, skip_auth=True)
     sub = _gea_sub()
-    cli._fetch_refs_record_api_only(ctx, sub, None)
+    cli._fetch_refs_record_api(ctx, sub, None)
     res = GEA_REF0009().validate(sub, ctx)
     assert [r["message"] for r in res] == ["Referenced accession does not exist. (Run: 'DRR1')"]
 
@@ -277,9 +279,9 @@ def test_gea_account_from_record_api(only, monkeypatch):
 def test_dra_citable_from_check(only, monkeypatch):
     from apps.dra import cli
     from apps.dra.context import ValidationContext
-    monkeypatch.setattr(only, "resolve_refs", _fake_resolve({"PRJDB1", "SAMD1", "DRR1"}, {"PRJDB1", "DRR1"}))
+    monkeypatch.setattr(only, "check_refs", _fake_resolve({"PRJDB1", "SAMD1", "DRR1"}, {"PRJDB1", "DRR1"}))
     ctx = ValidationContext(account="acct", skip_db=False, skip_ncbi=True, skip_auth=False)
-    cli._fetch_citable_record_api_only(ctx, "acct", {"PRJDB1"}, {"SAMD1"}, {"drr1"})
+    cli._fetch_citable_record_api(ctx, "acct", {"PRJDB1"}, {"SAMD1"}, {"drr1"})
     assert ctx.account_bioprojects == {"PRJDB1"}
     assert ctx.account_biosamples == set()
     assert ctx.account_runs == {"DRR1"}

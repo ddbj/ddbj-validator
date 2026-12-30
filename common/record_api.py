@@ -59,20 +59,21 @@ def only():
 _CHUNK = 100
 
 
-def _chunks(ids):
+def _chunks(ids, size=_CHUNK):
     ids = sorted(ids)
-    for i in range(0, len(ids), _CHUNK):
-        yield ids[i:i + _CHUNK]
+    for i in range(0, len(ids), size):
+        yield ids[i:i + size]
 
 
-def _results_by_id(path_fn, ids, params=None, label="id"):
-    """ID 群を _CHUNK 件ずつ問い合わせ、{大文字 ID: 結果 dict} を返す。1 回でも失敗したら None。"""
+def _results_by_id(path_fn, ids, params=None, label="id", chunk_size=None):
+    """ID 群を _CHUNK 件（chunk_size があればその件数）ずつ問い合わせ、{大文字 ID: 結果 dict} を返す。
+    1 回でも失敗したら None。"""
     url = base_url()
     if not url:
         return None
     out = {}
     try:
-        for chunk in _chunks(ids):
+        for chunk in _chunks(ids, chunk_size or _CHUNK):
             r = requests.get(f"{url}{path_fn(chunk)}", params=params(chunk) if callable(params) else params,
                              timeout=_TIMEOUT)
             r.raise_for_status()
@@ -97,38 +98,136 @@ def _judged(res):
     return bool(res) and res.get("id_type") is not None
 
 
-def resolve_refs(account, ids):
-    """参照 ID 群の (実在集合, 引用可能集合) を返す（どちらも大文字）。取れなければ (None, None)。
+# citable/check の reason のうち「権限が無い」を表すもの（record-api `core/account.py` の文面。
+# 「文面は現行と同じに保つ（呼ぶ側が reason を読む）」と record-api 側で約束されている）。
+# これ以外の citable: false（umbrella・引用できない status・削除済み・未採番）は
+# 権限の問題ではないので、権限の判定（authorized）では「権限あり」に数える。
+_UNAUTHORIZED_REASON = "neither registered by this account nor permitted"
 
-    - account があれば `/api/account/{account}/citable/check?ids=`（実在と引用可否を 1 回で。
-      PSUB も受ける。アカウントの規模に依らない）、無ければ `/api/id/{ids}`（実在のみ、
-      引用可能集合は None）
-    - **record API が判定できなかった ID（形式を知らない・結果に無い）は両方の集合に入れる**。
+
+class RefCheck:
+    """参照 ID 群の照会結果（集合はどれも大文字）。
+
+    - existing   … 実在する（record API が判定できなかった ID も含む）
+    - citable    … account がデータに紐づけて引用できる（own / permitted で、umbrella・
+                   引用できない status・削除済み・未採番でない）。account 無しなら None
+    - authorized … account が登録した、または外部参照を許可された（umbrella や status は問わない）。
+                   ddbj ANN0463 や biosample R0006 の「権限が無い」はこれで判定する。account 無しなら None
+    - results    … {ID: citable/check または /api/id の結果 dict}
+    """
+
+    def __init__(self, existing, citable, authorized, results):
+        self.existing = existing
+        self.citable = citable
+        self.authorized = authorized
+        self.results = results
+
+
+def _is_authorized(x):
+    if x.get("citable") or x.get("scope") in ("own", "permitted"):
+        return True
+    return _UNAUTHORIZED_REASON not in str(x.get("reason") or "").lower()
+
+
+def check_refs(account, ids):
+    """参照 ID 群を record API で照会する。取れなければ None（呼び出し側は SQL へ戻すかスキップ）。
+
+    - account があれば `/api/account/{account}/citable/check?ids=`（実在・引用可否・権限を 1 回で。
+      PSUB も受ける。アカウントの規模に依らない）、無ければ `/api/id/{ids}`（実在のみ）
+    - **record API が判定できなかった ID（形式を知らない・結果に無い）は全部の集合に入れる**。
       集合に無い ID をルールが「存在しない」「引用できない」と報告するので、判定できないものを
       外すと誤検知になる（スキップと同じ扱いにする）
+    - 実在しない ID は authorized にも入れない（呼び出し側が「存在しない」と別に報告する）
     """
     ids = {str(i).strip().upper() for i in ids if i and str(i).strip()}
     if not ids:
-        return set(), (set() if account else None)
+        return RefCheck(set(), set() if account else None, set() if account else None, {})
     if account:
         res = _results_by_id(lambda c: f"/api/account/{account}/citable/check", ids,
                              params=lambda c: {"ids": ",".join(c)}, label="citable/check")
     else:
         res = _results_by_id(lambda c: "/api/id/" + ",".join(c), ids, label="id")
     if res is None:
-        return None, None
-    existing, citable = set(), set()
+        return None
+    existing, citable, authorized = set(), set(), set()
     for i in ids:
         x = res.get(i)
         if not _judged(x):
             existing.add(i)
             citable.add(i)
+            authorized.add(i)
             continue
-        if x.get("exists"):
-            existing.add(i)
+        if not x.get("exists"):
+            continue
+        existing.add(i)
         if x.get("citable"):
             citable.add(i)
-    return existing, (citable if account else None)
+        if _is_authorized(x):
+            authorized.add(i)
+    if not account:
+        return RefCheck(existing, None, None, res)
+    _refine_unjudged(account, ids, res, citable, authorized)
+    _refine_umbrella(account, ids, res, authorized)
+    return RefCheck(existing, citable, authorized, res)
+
+
+def _refine_umbrella(account, ids, res, authorized):
+    """umbrella の BioProject の権限を、account の umbrella 一覧（own ∪ permitted）で判定し直す。
+
+    citable/check は umbrella の判定を所有の確認より先にするので、他人の umbrella でも自分の
+    umbrella でも同じ reason（umbrella）が返り、所有が分からない（2026-12-29、ddbj E2E の
+    ANN0422_6 で発覚）。`/api/account/{a}/bioproject?scope=umbrella` は「親に選べる umbrella」
+    ＝ own ∪ permitted を返すので、それに入っていなければ権限が無い。一覧が取れなければ
+    権限ありのまま（誤検知にしない）。
+    """
+    umb = [i for i in ids if "umbrella" in str((res.get(i) or {}).get("reason") or "").lower()]
+    if not umb:
+        return
+    lst = fetch_citable(account, "bioproject", scope="umbrella")
+    if lst is None:
+        return
+    for i in umb:
+        sub = str((res.get(i) or {}).get("submission_id") or "").upper()
+        if i not in lst and sub not in lst:
+            authorized.discard(i)
+
+
+# citable/check が判定できない ID（id_type null）のうち、一覧（`?scope=citable`）で補えるもの。
+# 一覧には ext_permit に書かれた他極の ID（PRJNA / PRJEB / SAMN / SAME …）も permitted で入る。
+_UNJUDGED_LIST = (("PRJ", "bioproject"), ("SAM", "biosample"))
+
+
+def _refine_unjudged(account, ids, res, citable, authorized):
+    """判定できなかった他極の BioProject / BioSample を、account の引用可能一覧で判定し直す。
+
+    citable/check は PRJDB / PSUB / SAMD / DRR（record API によっては PRJDA）しか判定しない。
+    判定できない ID を「引用可」のまま通すと、外部参照の許可が無い他極の ID を見逃す
+    （一覧を使っていた 2026-12 までの DRA / MetaboBank は見ていた）。一覧が取れない
+    （失敗・上限で切れた）ときは、判定できないまま（引用可）にする。
+    """
+    unjudged = [i for i in ids if not _judged(res.get(i))]
+    for prefix, id_type in _UNJUDGED_LIST:
+        targets = [i for i in unjudged if i.startswith(prefix)]
+        if not targets:
+            continue
+        lst = fetch_citable(account, id_type)
+        if lst is None:
+            continue
+        for i in targets:
+            if i not in lst:
+                citable.discard(i)
+                authorized.discard(i)
+
+
+def resolve_refs(account, ids):
+    """参照 ID 群の (実在集合, 引用可能集合) を返す（どちらも大文字）。取れなければ (None, None)。
+
+    `check_refs` の薄いラッパ（account 無しなら引用可能集合は None）。
+    """
+    r = check_refs(account, ids)
+    if r is None:
+        return None, None
+    return r.existing, r.citable
 
 
 def fetch_account(id_):
@@ -146,7 +245,7 @@ def fetch_account(id_):
     return (x.get("account") or None) if x.get("exists") else None
 
 
-def fetch_citable(account, id_type):
+def fetch_citable(account, id_type, scope="citable"):
     """account が引用できる ID の集合（大文字）を返す。判定できなければ None。
 
     `id_type` は API の path 名（`bioproject` / `biosample` / `dra_run` / `gea`）。
@@ -161,7 +260,7 @@ def fetch_citable(account, id_type):
         return None
     try:
         r = requests.get(f"{url}/api/account/{account}/{id_type}",
-                         params={"scope": "citable", "limit": _LIMIT}, timeout=_TIMEOUT)
+                         params={"scope": scope, "limit": _LIMIT}, timeout=_TIMEOUT)
         r.raise_for_status()
         data = r.json()
     except Exception as e:
@@ -177,3 +276,126 @@ def fetch_citable(account, id_type):
         logger.warning("record-api %s の応答が想定外の形です（このルールはスキップします）", id_type)
         return None
     return {str(x.get("id")).strip().upper() for x in results if x.get("id")}
+
+
+# ---------------------------------------------------------------------------
+# BioProject（`/api/bioproject/{ids}`。PRJDB と PSUB のどちらでも引ける）
+# ---------------------------------------------------------------------------
+
+def fetch_bioprojects(ids):
+    """{大文字 ID: `/api/bioproject` の結果 dict}。取れなければ None。
+
+    結果には submission_id / accession / project_type / is_umbrella / status_id / submitter_id /
+    title が入る。実在しない ID も `exists: false` で入る。
+    """
+    ids = {str(i).strip().upper() for i in ids if i and str(i).strip()}
+    if not ids:
+        return {}
+    return _results_by_id(lambda c: "/api/bioproject/" + ",".join(c), ids, label="bioproject")
+
+
+def array_designs_allowed(account, accessions):
+    """参照してよい ADF（大文字）の集合。取れなければ None（GEA_REF0005 をスキップ）。
+
+    `/api/array_design/{ids}?account=` の答えで「その account の登録 ∪ 公開 ∪ 外部」を許す。
+    直接 SQL の `apps/gea/db_meta.fetch_array_designs` と同じ判定:
+
+    - `scope == "own"` … この account が登録した A-GEAD（非公開も可）
+    - `public` … object status が Public の A-GEAD（record API 2026-12-30 から。前は is_hold で誤っていた）
+    - `is_external` … ArrayExpress のミラー（現行 GEA）／GEO・ArrayExpress の日次ミラー（新 GEA）
+
+    他人の非公開 A-GEAD と、どこにも無い番号は入らない。
+    """
+    ids = {str(i).strip().upper() for i in accessions if i and str(i).strip()}
+    if not ids:
+        return set()
+    res = _results_by_id(lambda c: "/api/array_design/" + ",".join(c), ids,
+                         params={"account": account} if account else None, label="array_design")
+    if res is None:
+        return None
+    return {i for i, x in res.items()
+            if x.get("exists") and (x.get("scope") == "own" or x.get("public") or x.get("is_external"))}
+
+
+def bp_psubs(project_list):
+    """直接 SQL の `fetch_bp_psubs` と同じ形: {PRJDB（入力の表記）: {submission_id, project_type, status_id}}。
+
+    実在する PRJDB だけが入る（入らなければ ANN0420 等が「存在しない」と報告する）。取れなければ None。
+    """
+    prjdbs = [p for p in project_list if str(p).upper().startswith("PRJDB")]
+    res = fetch_bioprojects(prjdbs)
+    if res is None:
+        return None
+    out = {}
+    for p in prjdbs:
+        x = res.get(str(p).strip().upper())
+        if x and x.get("exists"):
+            out[p] = {"submission_id": x.get("submission_id"),
+                      "project_type": x.get("project_type"),
+                      "status_id": x.get("status_id")}
+    return out
+
+
+def prjdb_by_psub(psub_list):
+    """直接 SQL の `fetch_prjdb_by_psub` と同じ形: {PSUB: {accession, status_id}}。
+
+    accession が未採番の PSUB は accession を None にする（SQL は "PRJDBNone" を返していた）。
+    取れなければ None。
+    """
+    psubs = [p for p in psub_list if str(p).upper().startswith("PSUB")]
+    res = fetch_bioprojects(psubs)
+    if res is None:
+        return None
+    out = {}
+    for p in psubs:
+        x = res.get(str(p).strip().upper())
+        if x and x.get("exists"):
+            out[p] = {"accession": x.get("accession"), "status_id": x.get("status_id")}
+    return out
+
+
+# BioProject / BioSample で「取り下げ・キャンセル」の status（直接 SQL が除いていたもの）
+_DEAD_STATUS = (5600, 5700)
+
+
+def umbrella_accessions(accessions):
+    """参照 PRJDB / PSUB のうち umbrella project のもの（入力の表記のまま）。取れなければ None。
+
+    直接 SQL の `fetch_umbrella_accessions`（BP_R0016）の代わり。取り下げ・キャンセル済みは除く。
+    """
+    accs = [a for a in accessions if a and str(a).strip().upper().startswith(("PRJDB", "PSUB"))]
+    res = fetch_bioprojects(accs)
+    if res is None:
+        return None
+    out = set()
+    for a in accs:
+        x = res.get(str(a).strip().upper())
+        if x and x.get("exists") and x.get("is_umbrella") and x.get("status_id") not in _DEAD_STATUS:
+            out.add(a)
+    return out
+
+
+# /api/id/{ids}/ltag_prefix の 1 回あたりの上限（record-api core/ltag.py MAX_IDS）
+_LTAG_CHUNK = 30
+
+
+def biosample_ltag_prefixes(samds):
+    """{SAMD（入力の表記）: {locus_tag_prefix, ...}}。prefix が無い SAMD は入らない。取れなければ None。
+
+    直接 SQL の `fetch_biosample_locus_prefix`（BP_R0021）の代わり。
+    record API は取り下げ・キャンセル済みのサンプルも返す（SQL は除いていた）。
+    """
+    samds = [s for s in samds if s and str(s).strip().upper().startswith("SAMD")]
+    if not samds:
+        return {}
+    res = _results_by_id(lambda c: "/api/id/" + ",".join(c) + "/ltag_prefix", samds,
+                         label="ltag_prefix", chunk_size=_LTAG_CHUNK)
+    if res is None:
+        return None
+    out = {}
+    for sm in samds:
+        x = res.get(str(sm).strip().upper())
+        pf = {str(p).strip() for p in (x or {}).get("ltag_prefixes") or [] if p and str(p).strip()}
+        if pf:
+            out[sm] = pf
+    return out

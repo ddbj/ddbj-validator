@@ -66,8 +66,12 @@ class DatabaseManager:
             if is_tax:
                 db_name = os.environ.get("PGDATABASE") or os.environ.get("DDBJ_DB_NAME")
                 db_port = os.environ.get("PGPORT") or os.environ.get("DDBJ_DB_PORT")
+                # taxonomy（g-actual の utax_*）は**環境に関係なく本番の g-actual**を読む（2026-12-30）。
+                # g/e/w-test は毎週土曜に -actual で上書きされる写しで、utax_* は g-actual が毎日更新される。
+                # 業務 DB が TEST（stg 系）でも g/e/w だけ本番に向けられるよう、ホストを DDBJ_DB_HOST で分ける
+                # （未設定なら従来どおり DB_HOST）。
                 self._conns[key] = psycopg2.connect(
-                    host=os.environ.get("DB_HOST"),
+                    host=os.environ.get("DDBJ_DB_HOST") or os.environ.get("DB_HOST"),
                     port=db_port,
                     dbname=db_name,
                     user=os.environ.get("DDBJ_DB_USER"),

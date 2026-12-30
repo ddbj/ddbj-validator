@@ -113,70 +113,46 @@ def _fetch_db_meta(context, submission, account):
         ref_bs.update(s.strip() for s in a.sample_refs)
     ref_drr = {d.strip() for a in submission.analyses for d in a.run_refs if d}
 
+    # 引用可否（R0015 / R0016 / R0041-0043）は record API（DDBJ_RECORD_API_URL）を既定にする。
+    # 所有と ext_permit の解決（PRJDA / PRJNA / SAMN の外部参照許可を含む）は record API が持つ。
+    api_ok = _fetch_citable_record_api(context, account, ref_bp, ref_bs, ref_drr)
     if record_api.only():
-        # 直接 SQL を使わないモード（B-2）。引用可否だけを record API の ID 単位の問い合わせで取り、
-        # center name（R0004）と登録済み object 名（R0009）は None のまま＝スキップ。
-        _fetch_citable_record_api_only(context, account, ref_bp, ref_bs, ref_drr)
+        # 直接 SQL を使わないモード（B-2）。center name（R0004）と登録済み object 名（R0009）は
+        # None のまま＝スキップ。
         return
     dra_conn = _try("dra_conn", dm.get_dra_conn)
-    cli_modes.db_checking("BioProject DB", len(ref_bp), "project")
-    cli_modes.db_checking("BioSample DB", len(ref_bs), "sample")
-    cli_modes.db_checking("DRA DB", len(ref_drr), "DRA Run")
     context.account_org_name = _try("org", lambda: db_meta.fetch_submitter_center_name(dm.get_submitter_conn(), account))
-    context.account_bioprojects = _fetch_account_bioprojects(dm, dra_conn, account, ref_bp, _try)
-    context.account_biosamples = _fetch_account_biosamples(dm, dra_conn, account, ref_bs, _try)
-    context.account_runs = _try("runs", lambda: db_meta.fetch_account_runs(dra_conn, account, ref_drr))
+    if not api_ok:
+        cli_modes.db_checking("BioProject DB", len(ref_bp), "project")
+        cli_modes.db_checking("BioSample DB", len(ref_bs), "sample")
+        cli_modes.db_checking("DRA DB", len(ref_drr), "DRA Run")
+        context.account_bioprojects = _try("bp", lambda: db_meta.fetch_account_bioprojects(
+            dm.get_bp_conn(), dra_conn, account, ref_bp))
+        context.account_biosamples = _try("bs", lambda: db_meta.fetch_account_biosamples(
+            dm.get_bs_conn(), dra_conn, account, ref_bs))
+        context.account_runs = _try("runs", lambda: db_meta.fetch_account_runs(dra_conn, account, ref_drr))
     context.account_object_names = _try("obj_names", lambda: db_meta.fetch_account_object_names(dra_conn, account))
 
 
-def _fetch_citable_record_api_only(context, account, ref_bp, ref_bs, ref_drr):
-    """`DDBJ_RECORD_API_ONLY` 用: 参照 BioProject / BioSample / Run のうち account が引用できるもの。
+def _fetch_citable_record_api(context, account, ref_bp, ref_bs, ref_drr):
+    """参照 BioProject / BioSample / Run のうち account が引用できるもの（record API）。取れたら True。
 
     `/api/account/{account}/citable/check?ids=` は渡した ID だけを引くので、一覧の上限で
-    切れる（truncated）ことが無い。取れなければ None のまま＝スキップ。
+    切れる（truncated）ことが無い。citable/check が判定できない他極の ID は一覧で補う
+    （`record_api._refine_unjudged`）。API が未設定・失敗なら False（呼び出し側は直接 SQL に戻す）。
     """
+    if not record_api.enabled() or not account:
+        return False
     refs = {r.upper() for r in ref_bp | ref_bs | ref_drr if r}
-    if not account or not refs:
-        return
-    cli_modes.db_checking("record-api", len(refs), "reference")
-    _existing, citable = record_api.resolve_refs(account, refs)
-    if citable is None:
-        return
-    context.account_bioprojects = citable & {x.upper() for x in ref_bp}
-    context.account_biosamples = citable & {x.upper() for x in ref_bs}
-    context.account_runs = citable & {x.upper() for x in ref_drr}
-
-
-def _fetch_account_bioprojects(dm, dra_conn, account, ref_bp, _try):
-    """DRA_R0041 / R0015 用: account が引用できる BioProject の集合。
-
-    `DDBJ_RECORD_API_URL` があれば record-api の `?scope=citable`（own ＋ permitted）を使う。
-    ext_permit に PRJDA / PRJNA で登録された古い外部参照許可も permitted に入る。
-    API が使えない・応答が None（失敗 / truncated）のときは従来の直 SQL にフォールバックする。
-    """
-    if record_api.enabled():
-        cli_modes.db_checking("record-api", 1, "citable list")
-        bp = record_api.fetch_citable(account, "bioproject")
-        if bp is not None:
-            return bp
-    from apps.dra import db_meta
-    return _try("bp", lambda: db_meta.fetch_account_bioprojects(dm.get_bp_conn(), dra_conn, account, ref_bp))
-
-
-def _fetch_account_biosamples(dm, dra_conn, account, ref_bs, _try):
-    """DRA_R0042 / R0016 用: account が引用できる BioSample の集合。
-
-    `DDBJ_RECORD_API_URL` があれば record-api の `?scope=citable`（own ＋ permitted）を使う。
-    ext_permit に SAMN / SAME で登録された外部参照許可も permitted に入る（直 SQL は SAMD しか扱えない）。
-    API が使えない・応答が None（失敗 / truncated）のときは従来の直 SQL にフォールバックする。
-    """
-    if record_api.enabled():
-        cli_modes.db_checking("record-api", 1, "citable list")
-        bs = record_api.fetch_citable(account, "biosample")
-        if bs is not None:
-            return bs
-    from apps.dra import db_meta
-    return _try("bs", lambda: db_meta.fetch_account_biosamples(dm.get_bs_conn(), dra_conn, account, ref_bs))
+    if refs:
+        cli_modes.db_checking("record-api", len(refs), "reference")
+    chk = record_api.check_refs(account, refs)
+    if chk is None or chk.citable is None:
+        return False
+    context.account_bioprojects = chk.citable & {x.upper() for x in ref_bp}
+    context.account_biosamples = chk.citable & {x.upper() for x in ref_bs}
+    context.account_runs = chk.citable & {x.upper() for x in ref_drr}
+    return True
 
 
 def run(args):
