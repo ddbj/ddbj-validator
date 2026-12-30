@@ -15,11 +15,45 @@ from apps.ddbj.db_metadata import (
     fetch_bp_psubs, fetch_dra_refs, fetch_prjdb_by_psub, fetch_samd_by_smp_id,
     fetch_dra_library_metadata, fetch_drr_status, fast_extract_db_keys
 )
+from common import record_api
 from common.db_taxonomy import fetch_taxonomy_data, fetch_taxonomy_name_variants
 from common.ncbi_api import check_ncbi_public_status
 from apps.ddbj.context import ValidationContext
 
 logger = logging.getLogger(__name__)
+
+
+def _via_record_api(fn, *args):
+    """record API があれば fn(*args) を返す。未設定・失敗なら None（呼び出し側は直接 SQL に戻す）。"""
+    if not record_api.enabled():
+        return None
+    return fn(*args)
+
+
+def _authorized_by_record_api(account, projects, samds, drrs):
+    """参照 BioProject / BioSample / DRR のうち account が登録した・外部参照を許可されたもの。
+
+    record API（`DDBJ_RECORD_API_URL`）の `citable/check` で、参照している ID だけを引く
+    （直接 SQL の `fetch_authorized_accessions` はアカウントの全件を引いていた）。所有と
+    ext_permit の解決（acc_type ごとに ref_name の意味が違う等）は record API 側が持つので、
+    validator が DB の内部規約を知らずに済む。umbrella や引用できない status は権限の問題ではない
+    ので「権限あり」に数える（`record_api.RefCheck.authorized`）。
+
+    API が未設定・失敗なら None（呼び出し側は直接 SQL に戻す）。
+    """
+    if not record_api.enabled():
+        return None
+    refs = set(projects) | set(samds) | set(drrs)
+    if not refs:
+        return set(), set(), set()
+    print(f"[record-api] Checking {len(refs)} references...")
+    chk = record_api.check_refs(account, refs)
+    if chk is None or chk.authorized is None:
+        print("[record-api] failed, falling back to the internal DB")
+        return None
+    up = lambda xs: {str(x).strip().upper() for x in xs}
+    a = chk.authorized
+    return a & up(projects), a & up(samds), a & up(drrs)
 
 
 def drop_unauthorized_ssubs(ssub_map, unauthorized_samds):
@@ -87,13 +121,17 @@ class ExternalFetchMixin:
                     auth_prjs = auth_sams = auth_drrs = None
                     if not self.is_curator_mode and self.account_id:
                         print(f"\n[Auth Check] Verifying access rights for account: '{self.account_id}'...")
-                        from apps.ddbj.db_auth import fetch_authorized_accessions
-                        auth_prjs, auth_sams, auth_drrs = fetch_authorized_accessions(
-                            db_manager.get_bp_conn(),
-                            db_manager.get_bs_conn(),
-                            db_manager.get_dra_conn(),
-                            self.account_id
-                        )
+                        auth = _authorized_by_record_api(self.account_id, all_projects, all_samds, all_drrs)
+                        if auth is not None:
+                            auth_prjs, auth_sams, auth_drrs = auth
+                        else:
+                            from apps.ddbj.db_auth import fetch_authorized_accessions
+                            auth_prjs, auth_sams, auth_drrs = fetch_authorized_accessions(
+                                db_manager.get_bp_conn(),
+                                db_manager.get_bs_conn(),
+                                db_manager.get_dra_conn(),
+                                self.account_id
+                            )
                         # unauthorized の確定は DB メタ取得の後（下の「アカウント権限の確定」）。
                         # 実在しない accession を権限エラーに混ぜないため、実在集合が要る。
 
@@ -116,7 +154,9 @@ class ExternalFetchMixin:
                     if all_projects:
                         lbl = "project" if len(all_projects) == 1 else "projects"
                         print(f"[BioProject DB] Checking {len(all_projects)} {lbl}...")
-                        bp_psubs = fetch_bp_psubs(db_manager.get_bp_conn(), list(all_projects))
+                        bp_psubs = _via_record_api(record_api.bp_psubs, list(all_projects))
+                        if bp_psubs is None:
+                            bp_psubs = fetch_bp_psubs(db_manager.get_bp_conn(), list(all_projects))
 
                     if all_samds:
                         samd_list = list(all_samds)
@@ -148,7 +188,9 @@ class ExternalFetchMixin:
                                     elif r.isdigit(): dra_smps.add(int(r))
                             
                             if dra_psubs:
-                                psub_to_prjdb = fetch_prjdb_by_psub(db_manager.get_bp_conn(), list(dra_psubs))
+                                psub_to_prjdb = _via_record_api(record_api.prjdb_by_psub, list(dra_psubs))
+                                if psub_to_prjdb is None:
+                                    psub_to_prjdb = fetch_prjdb_by_psub(db_manager.get_bp_conn(), list(dra_psubs))
                             if dra_smps:
                                 smp_id_to_samd = fetch_samd_by_smp_id(db_manager.get_bs_conn(), list(dra_smps))
 

@@ -268,9 +268,9 @@ def run(args):
     if not context.account and submission.account:
         context.account = submission.account
     # account を特定できない場合は認証系ルール（requires_auth）をスキップ（誤検出防止。ddbj/dra と同方針）
-    # 直接 SQL を使わないモード（DDBJ_RECORD_API_ONLY）も同じ。所属判定（authorized_*）は直接 SQL で
-    # しか引いておらず、空集合のまま認証系ルールを動かすと参照が全部「所属していない」になる。
-    if not context.account or record_api.only():
+    # 所属判定（authorized_*）は record API（無ければ直接 SQL）で引く。どちらも引けないとき
+    # （直接 SQL を使わないモードで record API が失敗）は _fetch_account が skip_auth を立てる。
+    if not context.account:
         context.skip_auth = True
 
     # autocleanup は外部参照の取得より前（きれいにした organism / host で Taxonomy を引く）。
@@ -339,6 +339,15 @@ def _fetch_account(context, submission):
         if not ref_bps and not ref_samds:
             return
 
+        # --- record API（DDBJ_RECORD_API_URL）。所有・ext_permit・PSUB→PRJDB・umbrella の解決を
+        # record API に任せ、validator が DB の内部規約を知らずに済むようにする（2026-12-29）。
+        # 取れなければ直接 SQL に戻す（直接 SQL を使わないモードなら認証系ルールをスキップ）。
+        if _fetch_account_record_api(context, ref_bps, ref_psub, ref_samds):
+            return
+        if record_api.only():
+            context.skip_auth = True
+            return
+
         cli_modes.db_checking("BioProject DB", len(ref_bps), "project")
         cli_modes.db_checking("BioSample DB", len(ref_samds), "sample")
         dm = DatabaseManager()
@@ -367,6 +376,35 @@ def _fetch_account(context, submission):
             bp_conn, dra_conn, context.account, referenced=ref_psub)
     except Exception as e:
         print(f"[WARN] account/bioproject fetch failed: {e}", file=sys.stderr)
+
+
+def _fetch_account_record_api(context, ref_bps, ref_psub, ref_samds):
+    """`_fetch_account` の record API 版。全部取れたら True（取れなければ何も書かずに False）。
+
+    - 所属（R0006 / R0129）: `citable/check` の authorized（登録した・外部参照を許可された。
+      umbrella や status は問わない。umbrella は R0070 が別に報告する）
+    - PSUB → PRJDB（R0095）と umbrella（R0070）: `/api/bioproject/{ids}`
+    """
+    if not record_api.enabled():
+        return False
+    cli_modes.db_checking("record-api", len(ref_bps | ref_samds), "reference")
+    chk = record_api.check_refs(context.account, ref_bps | ref_samds)
+    if chk is None or chk.authorized is None:
+        return False
+    psub_to_prjd = record_api.prjdb_by_psub(sorted(ref_psub)) if ref_psub else {}
+    direct_prjdb = sorted(b for b in ref_bps if b.startswith("PRJDB"))
+    bp_meta = record_api.bp_psubs(direct_prjdb) if direct_prjdb else {}
+    if psub_to_prjd is None or bp_meta is None:
+        return False
+    context.authorized_projects = chk.authorized & ref_bps
+    context.authorized_samds = chk.authorized & ref_samds
+    # 所属している PSUB の PRJDB も所属に入れる（同じ登録なので。SQL 版と同じ扱い）
+    for psub, info in psub_to_prjd.items():
+        if psub.upper() in context.authorized_projects and info.get("accession"):
+            context.authorized_projects.add(info["accession"].upper())
+    context.psub_to_prjd = psub_to_prjd
+    context.bp_meta = bp_meta
+    return True
 
 
 def _fetch_registered_prefixes(context, submission=None):

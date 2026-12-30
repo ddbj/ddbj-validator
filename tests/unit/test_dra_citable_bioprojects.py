@@ -20,29 +20,64 @@ def _try(label, fn):
 _DM = SimpleNamespace(get_bp_conn=lambda: None)
 
 
-def test_uses_record_api_citable_when_enabled(monkeypatch):
-    monkeypatch.setenv(record_api.BASE_URL_ENV, "https://record.example/")
-    monkeypatch.setattr(record_api, "fetch_citable",
-                        lambda account, id_type: {"PRJDA43375", "PRJNA45951"} if id_type == "bioproject" else None)
-    monkeypatch.setattr(db_meta, "fetch_account_bioprojects",
-                        lambda *a: (_ for _ in ()).throw(AssertionError("SQL は呼ばない")))
-    got = cli._fetch_account_bioprojects(_DM, None, "makokuro", {"PRJDA43375"}, _try)
-    assert got == {"PRJDA43375", "PRJNA45951"}
+def _patch_dm(monkeypatch):
+    """_fetch_db_meta の DatabaseManager を、どの接続も None を返す偽物に差し替える。"""
+    import common.db_manager as dbm
+    monkeypatch.setattr(dbm, "DatabaseManager", lambda: SimpleNamespace(
+        get_dra_conn=lambda: None, get_bp_conn=lambda: None, get_bs_conn=lambda: None,
+        get_submitter_conn=lambda: None))
+    monkeypatch.setattr(db_meta, "fetch_submitter_center_name", lambda *a: None)
+    monkeypatch.setattr(db_meta, "fetch_account_object_names", lambda *a: set())
 
 
-def test_falls_back_to_sql_when_api_returns_none(monkeypatch):
+def _dra_sub(study="PRJDA43375", sample="SAMN13091859"):
+    exp = SimpleNamespace(study_ref=study, sample_ref=sample, label="e1")
+    return SimpleNamespace(experiments=[exp], analyses=[])
+
+
+def _ctx():
+    return ValidationContext(account="makokuro", skip_db=False, skip_ncbi=True, skip_auth=False)
+
+
+def test_uses_record_api_check_when_enabled(monkeypatch):
     monkeypatch.setenv(record_api.BASE_URL_ENV, "https://record.example/")
-    monkeypatch.setattr(record_api, "fetch_citable", lambda *a: None)
+    monkeypatch.delenv(record_api.ONLY_ENV, raising=False)
+    _patch_dm(monkeypatch)
+    monkeypatch.setattr(record_api, "check_refs", lambda a, ids: record_api.RefCheck(
+        set(ids), {"PRJDA43375"}, {"PRJDA43375"}, {}))
+    for fn in ("fetch_account_bioprojects", "fetch_account_biosamples", "fetch_account_runs"):
+        monkeypatch.setattr(db_meta, fn, lambda *a: (_ for _ in ()).throw(AssertionError("SQL は呼ばない")))
+    ctx = _ctx()
+    cli._fetch_db_meta(ctx, _dra_sub(), "makokuro")
+    assert ctx.account_bioprojects == {"PRJDA43375"}
+    assert ctx.account_biosamples == set()
+
+
+def test_falls_back_to_sql_when_api_fails(monkeypatch):
+    monkeypatch.setenv(record_api.BASE_URL_ENV, "https://record.example/")
+    monkeypatch.delenv(record_api.ONLY_ENV, raising=False)
+    _patch_dm(monkeypatch)
+    monkeypatch.setattr(record_api, "check_refs", lambda a, ids: None)
     monkeypatch.setattr(db_meta, "fetch_account_bioprojects", lambda *a: {"PRJDB1"})
-    assert cli._fetch_account_bioprojects(_DM, None, "acct", {"PRJDB1"}, _try) == {"PRJDB1"}
+    monkeypatch.setattr(db_meta, "fetch_account_biosamples", lambda *a: {"SAMD1"})
+    monkeypatch.setattr(db_meta, "fetch_account_runs", lambda *a: set())
+    ctx = _ctx()
+    cli._fetch_db_meta(ctx, _dra_sub(), "makokuro")
+    assert ctx.account_bioprojects == {"PRJDB1"} and ctx.account_biosamples == {"SAMD1"}
 
 
 def test_sql_only_when_api_disabled(monkeypatch):
     monkeypatch.delenv(record_api.BASE_URL_ENV, raising=False)
-    monkeypatch.setattr(record_api, "fetch_citable",
+    monkeypatch.delenv(record_api.ONLY_ENV, raising=False)
+    _patch_dm(monkeypatch)
+    monkeypatch.setattr(record_api, "check_refs",
                         lambda *a: (_ for _ in ()).throw(AssertionError("API は呼ばない")))
     monkeypatch.setattr(db_meta, "fetch_account_bioprojects", lambda *a: {"PRJDB2"})
-    assert cli._fetch_account_bioprojects(_DM, None, "acct", set(), _try) == {"PRJDB2"}
+    monkeypatch.setattr(db_meta, "fetch_account_biosamples", lambda *a: set())
+    monkeypatch.setattr(db_meta, "fetch_account_runs", lambda *a: set())
+    ctx = _ctx()
+    cli._fetch_db_meta(ctx, _dra_sub(), "makokuro")
+    assert ctx.account_bioprojects == {"PRJDB2"}
 
 
 def test_sql_permit_passes_prjda_and_prjna():
@@ -61,21 +96,53 @@ def test_r0015_passes_permitted_prjda():
     assert len(DRA_R0015().validate(sub, ctx)) == 1
 
 
-# --- BioSample（DRA_R0042 / R0016）も同じく record-api citable 優先（2026-10-06） ---
+# --- citable/check が判定できない他極の ID は一覧で補う（2026-12-29） ---
 
-def test_biosamples_use_record_api_citable_when_enabled(monkeypatch):
+def _check_resp(rows):
+    class R:
+        status_code = 200
+        def raise_for_status(self): pass
+        def json(self): return {"results": rows}
+    return R()
+
+
+def test_unjudged_foreign_ids_use_citable_list(monkeypatch):
+    """PRJNA / SAMN は citable/check で判定できない（id_type null）→ 一覧（permitted 込み）で判定する。"""
     monkeypatch.setenv(record_api.BASE_URL_ENV, "https://record.example/")
-    monkeypatch.setattr(record_api, "fetch_citable",
-                        lambda account, id_type: {"SAMN13091859", "SAMD00000001"} if id_type == "biosample" else None)
-    monkeypatch.setattr(db_meta, "fetch_account_biosamples",
-                        lambda *a: (_ for _ in ()).throw(AssertionError("SQL は呼ばない")))
-    dm = SimpleNamespace(get_bs_conn=lambda: None)
-    assert cli._fetch_account_biosamples(dm, None, "mic031", {"SAMN13091859"}, _try) == {"SAMN13091859", "SAMD00000001"}
+    rows = [{"id": i, "id_type": None, "exists": False, "citable": False}
+            for i in ("PRJNA45951", "PRJNA1", "SAMN13091859", "A-GEAD-1")]
+    monkeypatch.setattr(record_api.requests, "get", lambda *a, **k: _check_resp(rows))
+    lists = {"bioproject": {"PRJNA45951"}, "biosample": {"SAMN13091859"}}
+    monkeypatch.setattr(record_api, "fetch_citable", lambda a, t: lists[t])
+    chk = record_api.check_refs("makokuro", ["PRJNA45951", "PRJNA1", "SAMN13091859", "A-GEAD-1"])
+    assert chk.citable == {"PRJNA45951", "SAMN13091859", "A-GEAD-1"}   # PRJNA1 は許可が無い
+    assert chk.authorized == chk.citable
 
 
-def test_biosamples_fall_back_to_sql(monkeypatch):
+def test_unjudged_stay_citable_when_list_unavailable(monkeypatch):
     monkeypatch.setenv(record_api.BASE_URL_ENV, "https://record.example/")
-    monkeypatch.setattr(record_api, "fetch_citable", lambda *a: None)
-    monkeypatch.setattr(db_meta, "fetch_account_biosamples", lambda *a: {"SAMD00000002"})
-    dm = SimpleNamespace(get_bs_conn=lambda: None)
-    assert cli._fetch_account_biosamples(dm, None, "acct", set(), _try) == {"SAMD00000002"}
+    rows = [{"id": "PRJNA1", "id_type": None, "exists": False, "citable": False}]
+    monkeypatch.setattr(record_api.requests, "get", lambda *a, **k: _check_resp(rows))
+    monkeypatch.setattr(record_api, "fetch_citable", lambda a, t: None)   # 失敗 / truncated
+    assert record_api.check_refs("acct", ["PRJNA1"]).citable == {"PRJNA1"}
+
+
+def test_authorized_ignores_umbrella_and_status(monkeypatch):
+    """umbrella や引用できない status は「権限が無い」ではない（ANN0463 / BS_R0006 にしない）。"""
+    monkeypatch.setenv(record_api.BASE_URL_ENV, "https://record.example/")
+    rows = [
+        {"id": "PRJDB1", "id_type": "bioproject", "exists": True, "citable": False, "scope": None,
+         "reason": "This is an umbrella project; it cannot be linked to data directly."},
+        {"id": "SAMD1", "id_type": "biosample", "exists": True, "citable": False, "scope": None,
+         "reason": "The status (Withdrawn) is not one that can be cited."},
+        {"id": "SAMD2", "id_type": "biosample", "exists": True, "citable": False, "scope": None,
+         "reason": "Neither registered by this account nor permitted in the permit group."},
+        {"id": "DRR1", "id_type": "dra_run", "exists": True, "citable": True, "scope": "permitted"},
+        {"id": "SAMD9", "id_type": "biosample", "exists": False, "citable": False, "scope": None,
+         "reason": "Not found in the database."},
+    ]
+    monkeypatch.setattr(record_api.requests, "get", lambda *a, **k: _check_resp(rows))
+    chk = record_api.check_refs("acct", ["PRJDB1", "SAMD1", "SAMD2", "DRR1", "SAMD9"])
+    assert chk.citable == {"DRR1"}
+    assert chk.authorized == {"PRJDB1", "SAMD1", "DRR1"}
+    assert chk.existing == {"PRJDB1", "SAMD1", "SAMD2", "DRR1"}
