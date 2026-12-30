@@ -775,7 +775,10 @@ class ANN0430(BaseRule):
                 for drr in drrs:
                     refs = context.dra_refs.get(drr, set())
                     for r in refs:
-                        if r.startswith("PSUB") and r in context.psub_to_prjdb:
+                        if r.startswith("PRJDB"):
+                            # record API（`/api/dra/run`）は参照先を PRJDB で返す
+                            drr_prjs_set.add(r)
+                        elif r.startswith("PSUB") and r in context.psub_to_prjdb:
                             # 辞書から "accession" を取得する
                             prj_data = context.psub_to_prjdb[r]
                             accession = prj_data.get("accession") if isinstance(prj_data, dict) else prj_data
@@ -1079,7 +1082,10 @@ class ANN0490(BaseRule):
                 for drr in drrs:
                     refs = context.dra_refs.get(drr, set())
                     for r in refs:
-                        if r.isdigit() and r in context.smp_id_to_samd:
+                        if r.startswith("SAMD"):
+                            # record API（`/api/dra/run`）は参照先を SAMD で返す
+                            drr_samds_set.add(r)
+                        elif r.isdigit() and r in context.smp_id_to_samd:
                             samd_info = context.smp_id_to_samd[r]
                             samd_acc = samd_info.get("accession") if isinstance(samd_info, dict) else samd_info
                             if samd_acc:

@@ -56,6 +56,27 @@ def _authorized_by_record_api(account, projects, samds, drrs):
     return a & up(projects), a & up(samds), a & up(drrs)
 
 
+def _dra_from_record_api(api_runs):
+    """`record_api.dra_runs` の結果 → (dra_refs, dra_lib_meta)。直接 SQL と同じ形。
+
+    dra_refs の値は参照先の **PRJDB / SAMD**（SQL は PSUB / smp_id で、ルール側で引き直していた）。
+    実在するが表に載らない run（削除済み・引用できない status）は参照を空にして実在だけ残す。
+    """
+    dra_refs, lib = {}, {}
+    for drr, x in api_runs.items():
+        refs = {v for v in (x.get("bioproject"), x.get("biosample")) if v}
+        dra_refs[drr] = refs
+        if x.get("in_table"):
+            lib[drr] = {
+                "source": (x.get("library_source") or "").strip(),
+                "selection": (x.get("library_selection") or "").strip(),
+                "strategy": (x.get("library_strategy") or "").strip(),
+                "instrument_model": (x.get("instrument_model") or "").strip(),
+                "drx": x.get("experiment") or "UNKNOWN",
+            }
+    return dra_refs, lib
+
+
 def drop_unauthorized_ssubs(ssub_map, unauthorized_samds):
     """権限外サンプルを含む SSUB を `ssub_map` から丸ごと落とし、落とした SSUB ID を返す。
 
@@ -162,9 +183,18 @@ class ExternalFetchMixin:
                         samd_list = list(all_samds)
                         lbl = "sample" if len(samd_list) == 1 else "samples"
                         print(f"[BioSample DB] Checking {len(samd_list)} {lbl}...")
-                        bs_data = fetch_biosample_data(db_manager.get_bs_conn(), samd_list)
-                        bs_submitters = fetch_biosample_submitters(db_manager.get_bs_conn(), samd_list)
-                        bs_smp_ids = fetch_biosample_smp_ids(db_manager.get_bs_conn(), samd_list)
+                        api_bs = _via_record_api(record_api.biosample_samples, samd_list)
+                        api_subs = _via_record_api(record_api.biosample_submitters, samd_list) \
+                            if api_bs is not None else None
+                        if api_bs is not None and api_subs is not None:
+                            # record API（2026-12-30）。smp_id は返らないので、実在の印（ANN0450 等）
+                            # として SAMD を値に入れる。DRA → BioSample は下の DRR 照会が SAMD で返す
+                            bs_data, bs_submitters = api_bs, api_subs
+                            bs_smp_ids = {s: s for s in api_bs}
+                        else:
+                            bs_data = fetch_biosample_data(db_manager.get_bs_conn(), samd_list)
+                            bs_submitters = fetch_biosample_submitters(db_manager.get_bs_conn(), samd_list)
+                            bs_smp_ids = fetch_biosample_smp_ids(db_manager.get_bs_conn(), samd_list)
 
                         # -b/--biosample: SSUB 単位の全サンプル＋属性を取得（更新用 TSV 生成のため）
                         if self.emit_biosample_tsv:
@@ -176,11 +206,21 @@ class ExternalFetchMixin:
                     if all_drrs:
                         lbl = "DRA Run" if len(all_drrs) == 1 else "DRA Runs"
                         print(f"[DRA DB] Checking {len(all_drrs)} {lbl}...")
-                        dra_refs = fetch_dra_refs(db_manager.get_dra_conn(), list(all_drrs))
-                        dra_lib_meta = fetch_dra_library_metadata(db_manager.get_dra_conn(), list(all_drrs))
-                        drr_status = fetch_drr_status(db_manager.get_dra_conn(), list(all_drrs))
-                        
-                        if dra_refs:
+                        api_runs = _via_record_api(record_api.dra_runs, list(all_drrs))
+                        api_status = _via_record_api(record_api.drr_statuses, list(all_drrs)) \
+                            if api_runs is not None else None
+                        dra_via_api = api_runs is not None and api_status is not None
+                        if dra_via_api:
+                            # record API（2026-12-30。`/api/dra/run`）。参照は PRJDB / SAMD で返るので、
+                            # ANN0481 / ANN0491 はそれを直接読む（PSUB → PRJDB、smp_id → SAMD の引き直しは要らない）
+                            dra_refs, dra_lib_meta = _dra_from_record_api(api_runs)
+                            drr_status = api_status
+                        else:
+                            dra_refs = fetch_dra_refs(db_manager.get_dra_conn(), list(all_drrs))
+                            dra_lib_meta = fetch_dra_library_metadata(db_manager.get_dra_conn(), list(all_drrs))
+                            drr_status = fetch_drr_status(db_manager.get_dra_conn(), list(all_drrs))
+
+                        if dra_refs and not dra_via_api:
                             dra_psubs, dra_smps = set(), set()
                             for refs in dra_refs.values():
                                 for r in refs:
