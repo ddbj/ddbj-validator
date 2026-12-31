@@ -399,3 +399,185 @@ def biosample_ltag_prefixes(samds):
         if pf:
             out[sm] = pf
     return out
+
+
+# ---------------------------------------------------------------------------
+# ddbj（.ann の DBLINK）の BioSample / DRA（2026-12-30。直接 SQL の代わり）
+# ---------------------------------------------------------------------------
+
+# /api/id/{ids}/submitter の 1 回あたりの上限（record-api core/submitter.py MAX_IDS）
+_SUBMITTER_CHUNK = 30
+
+
+def biosample_samples(samds):
+    """直接 SQL の `fetch_biosample_data` と同じ形: {SAMD（入力の表記）: {"status_id": n, 属性名: 値, ...}}。
+
+    `/api/biosample/samples?ids=`。実在する SAMD だけが入る。取れなければ None。
+    """
+    samds = [s for s in samds if s and str(s).strip().upper().startswith("SAMD")]
+    if not samds:
+        return {}
+    res = _results_by_id(lambda c: "/api/biosample/samples", samds,
+                         params=lambda c: {"ids": ",".join(c)}, label="biosample samples")
+    if res is None:
+        return None
+    out = {}
+    for sm in samds:
+        x = res.get(str(sm).strip().upper())
+        if not x or not x.get("exists"):
+            continue
+        d = {"status_id": x.get("status_id")}
+        for k, v in (x.get("attributes") or {}).items():
+            d[str(k)] = v
+        out[sm] = d
+    return out
+
+
+def biosample_submitters(samds):
+    """直接 SQL の `fetch_biosample_submitters` と同じ形: {SAMD: [{"email", "first", "last"}, ...]}。
+
+    BioSample の提出の連絡先（`source: biosample:contact`）だけを使う。取れなければ None。
+    """
+    samds = [s for s in samds if s and str(s).strip().upper().startswith("SAMD")]
+    if not samds:
+        return {}
+    res = _results_by_id(lambda c: "/api/id/" + ",".join(c) + "/submitter", samds,
+                         label="biosample submitter", chunk_size=_SUBMITTER_CHUNK)
+    if res is None:
+        return None
+    out = {}
+    for sm in samds:
+        x = res.get(str(sm).strip().upper()) or {}
+        subs = [s for s in x.get("submitters") or []
+                if isinstance(s, dict) and str(s.get("source", "")).startswith("biosample")]
+        if subs:
+            out[sm] = [{"email": str(s.get("email") or "").strip(),
+                        "first": str(s.get("first_name") or "").strip(),
+                        "last": str(s.get("last_name") or "").strip()} for s in subs]
+    return out
+
+
+def dra_runs(drrs):
+    """{DRR（入力の表記）: `/api/dra/run` の結果 dict}。実在しない DRR は入らない。取れなければ None。
+
+    結果には experiment / bioproject / bioproject_submission / biosample / library_* / instrument_model が入る
+    （`in_table: false` の run は中身が null）。
+    """
+    drrs = [d for d in drrs if d and str(d).strip().upper().startswith("DRR")]
+    if not drrs:
+        return {}
+    res = _results_by_id(lambda c: "/api/dra/run", drrs,
+                         params=lambda c: {"ids": ",".join(c)}, label="dra run")
+    if res is None:
+        return None
+    return {d: res[str(d).strip().upper()] for d in drrs
+            if res.get(str(d).strip().upper(), {}).get("exists")}
+
+
+# 新 DRA は status_id を返さない（slug の表示名だけ）。現行の submission status の番号に寄せる
+_DRA_STATUS_BY_NAME = {"Canceled": 1000, "Permanently Suppressed": 1100, "Withdrawn": 1200}
+
+
+def drr_statuses(drrs):
+    """直接 SQL の `fetch_drr_status` と同じ形: {DRR: status 番号}。取れなければ None。
+
+    現行は submission status（1000 / 1100 / 1200 はそのまま）。800（Public）でも run が
+    `was_public and is_delete` なら 1100（permanently suppressed）にする（SQL と同じ）。
+    新 DRA は表示名から番号に寄せ、寄せられないものは表示名のまま入れる。
+    """
+    drrs = [d for d in drrs if d and str(d).strip().upper().startswith("DRR")]
+    if not drrs:
+        return {}
+    res = _results_by_id(lambda c: "/api/id/" + ",".join(c) + "/status", drrs, label="drr status")
+    if res is None:
+        return None
+    out = {}
+    for d in drrs:
+        x = res.get(str(d).strip().upper())
+        if not x or not x.get("exists"):
+            continue
+        det = x.get("detail") or {}
+        code = det.get("submission_status_id")
+        if code is None:
+            name = det.get("submission_status") or x.get("status")
+            code = _DRA_STATUS_BY_NAME.get(name, name)
+        elif code == 800 and det.get("was_public") and det.get("is_delete"):
+            code = 1100
+        out[d] = code
+    return out
+
+
+# ---------------------------------------------------------------------------
+# account の所属・DRA object 名・GEA の submission type（2026-12-30。直接 SQL の代わり）
+# ---------------------------------------------------------------------------
+
+_MISSING = object()
+
+
+def _get_json(path, params=None, label="record-api"):
+    """1 回の GET。取れなければ _MISSING。"""
+    url = base_url()
+    if not url:
+        return _MISSING
+    try:
+        r = requests.get(f"{url}{path}", params=params, timeout=_TIMEOUT)
+        r.raise_for_status()
+        return r.json()
+    except Exception as e:
+        logger.warning("record-api %s の取得に失敗しました（直接 SQL に戻すかスキップします）: %s", label, e)
+        return _MISSING
+
+
+def account_organization(account):
+    """(取れたか, organization)。直接 SQL の `fetch_submitter_center_name`（DRA_R0004）の代わり。
+
+    account が無い・組織が空なら (True, None)。API に届かなければ (False, None)。
+    """
+    if not account:
+        return True, None
+    d = _get_json(f"/api/account/{account}/submitter", label="account submitter")
+    if d is _MISSING:
+        return False, None
+    org = (d.get("organization") or "").strip() if d.get("exists") else ""
+    return True, (org or None)
+
+
+_DRA_OBJECT_KINDS = ("submission", "experiment", "run", "analysis")
+
+
+def account_dra_object_names(account):
+    """account の DRA object 名（alias ∪ accession）の集合。取れなければ _MISSING。
+
+    直接 SQL の `fetch_account_object_names`（DRA_R0009）の代わり。空なら None（SQL と同じ）。
+    """
+    if not account:
+        return None
+    d = _get_json(f"/api/account/{account}/dra_object", params={"limit": _LIMIT}, label="dra_object")
+    if d is _MISSING:
+        return _MISSING
+    if d.get("truncated"):
+        logger.warning("record-api dra_object が上限で切れました（DRA_R0009 はスキップします）")
+        return _MISSING
+    names = set()
+    for x in d.get("results") or []:
+        if x.get("kind") not in _DRA_OBJECT_KINDS:
+            continue
+        for v in (x.get("alias"), x.get("id") if x.get("issued") else None):
+            if v and str(v).strip():
+                names.add(str(v).strip())
+    return names or None
+
+
+def gea_submission_type(esub_or_egead):
+    """GEA の submission type の番号（1 / 2 / 3 …）。無ければ None、取れなければ _MISSING。
+
+    直接 SQL の `apps/gea/db_meta.fetch_submission_type` の代わり（`/status` の `detail.submission_type_id`）。
+    """
+    key = (esub_or_egead or "").strip().upper()
+    if not key:
+        return None
+    res = _results_by_id(lambda c: "/api/id/" + ",".join(c) + "/status", [key], label="gea status")
+    if res is None:
+        return _MISSING
+    x = res.get(key) or {}
+    return (x.get("detail") or {}).get("submission_type_id") if x.get("exists") else None

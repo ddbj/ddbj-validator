@@ -118,10 +118,19 @@ def _fetch_db_meta(context, submission, account):
     api_ok = _fetch_citable_record_api(context, account, ref_bp, ref_bs, ref_drr)
     if record_api.only():
         # 直接 SQL を使わないモード（B-2）。center name（R0004）と登録済み object 名（R0009）は
-        # None のまま＝スキップ。
+        # record API で取れたときだけ入れる（取れなければ None のまま＝スキップ）。
+        ok, org = record_api.account_organization(account)
+        if ok:
+            context.account_org_name = org
+        names = record_api.account_dra_object_names(account)
+        if names is not record_api._MISSING:
+            context.account_object_names = names
         return
     dra_conn = _try("dra_conn", dm.get_dra_conn)
-    context.account_org_name = _try("org", lambda: db_meta.fetch_submitter_center_name(dm.get_submitter_conn(), account))
+    # R0004（所属）と R0009（登録済み object 名）も record API を既定にする（2026-12-30）
+    org_ok, org = record_api.account_organization(account) if record_api.enabled() else (False, None)
+    context.account_org_name = org if org_ok else _try(
+        "org", lambda: db_meta.fetch_submitter_center_name(dm.get_submitter_conn(), account))
     if not api_ok:
         cli_modes.db_checking("BioProject DB", len(ref_bp), "project")
         cli_modes.db_checking("BioSample DB", len(ref_bs), "sample")
@@ -131,7 +140,9 @@ def _fetch_db_meta(context, submission, account):
         context.account_biosamples = _try("bs", lambda: db_meta.fetch_account_biosamples(
             dm.get_bs_conn(), dra_conn, account, ref_bs))
         context.account_runs = _try("runs", lambda: db_meta.fetch_account_runs(dra_conn, account, ref_drr))
-    context.account_object_names = _try("obj_names", lambda: db_meta.fetch_account_object_names(dra_conn, account))
+    names = record_api.account_dra_object_names(account) if record_api.enabled() else record_api._MISSING
+    context.account_object_names = names if names is not record_api._MISSING else _try(
+        "obj_names", lambda: db_meta.fetch_account_object_names(dra_conn, account))
 
 
 def _fetch_citable_record_api(context, account, ref_bp, ref_bs, ref_drr):

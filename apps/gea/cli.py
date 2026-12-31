@@ -108,9 +108,14 @@ def _fetch_db_submission_type(context, sub, gea_accession):
     try:
         if sub.idf and (sub.idf.first("Comment[Submission Type]") or "").strip():
             return                                   # IDF の値があればそちらが優先
-        from common.db_manager import DatabaseManager
-        from apps.gea import db_meta as gea_db
-        num = gea_db.fetch_submission_type(DatabaseManager().get_gea_conn(), gea_accession)
+        # record API（/status の detail.submission_type_id）を既定にする（2026-12-30）
+        num = record_api.gea_submission_type(gea_accession) if record_api.enabled() else record_api._MISSING
+        if num is record_api._MISSING:
+            if record_api.only():
+                return
+            from common.db_manager import DatabaseManager
+            from apps.gea import db_meta as gea_db
+            num = gea_db.fetch_submission_type(DatabaseManager().get_gea_conn(), gea_accession)
         if num is None:
             return
         mapping = (context.definitions or {}).get("db_submission_type_map", {})
