@@ -198,8 +198,14 @@ class ExternalFetchMixin:
 
                         # -b/--biosample: SSUB 単位の全サンプル＋属性を取得（更新用 TSV 生成のため）
                         if self.emit_biosample_tsv:
-                            from apps.ddbj.db_meta_biosample import fetch_biosample_ssub
-                            self.biosample_ssub, found = fetch_biosample_ssub(db_manager.get_bs_conn(), samd_list)
+                            # record API を既定にする（段 2-5）。取れなければ直接 SQL（only モードでは戻さない）
+                            got = _via_record_api(record_api.biosample_ssub, samd_list)
+                            if got is None and record_api.only():
+                                got = ({}, set())
+                            if got is None:
+                                from apps.ddbj.db_meta_biosample import fetch_biosample_ssub
+                                got = fetch_biosample_ssub(db_manager.get_bs_conn(), samd_list)
+                            self.biosample_ssub, found = got
                             self._biosample_found_samds = found
                             self._biosample_input_samds = set(samd_list)
 

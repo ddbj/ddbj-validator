@@ -176,9 +176,9 @@ def _fetch_references(context, submission):
     if not context.skip_auth and context.account:
         _fetch_account(context, submission)
 
-    # biosample DB 登録済み locus_tag_prefix 取得（R0091。内部DB モードのみ。
-    # 直接 SQL を使わないモードでは引かない＝空のまま＝重複なし扱い）
-    if not context.skip_db and not record_api.only():
+    # biosample DB 登録済み locus_tag_prefix と cancel 済み sample（R0091 / R0102）。
+    # record API を既定にし、直接 SQL を使わないモードでも record API で引く（2026-12-31）
+    if not context.skip_db:
         _fetch_registered_prefixes(context, submission)
 
 
@@ -409,15 +409,35 @@ def _fetch_account_record_api(context, ref_bps, ref_psub, ref_samds):
 
 def _fetch_registered_prefixes(context, submission=None):
     """biosample DB 登録済みの locus_tag_prefix と、検証中 submission の cancel 済み sample を
-    context に取得（R0091/R0102 用）。"""
+    context に取得（R0091/R0102 用）。
+
+    record API を既定にする（2026-12-31）。R0091 は検証中の submission の prefix だけを一括照会し
+    （DB 全体と突き合わせた結果が返る）、cancel 済み sample は submission の sample 一覧から取る。
+    取れなければ直接 SQL に戻す（直接 SQL を使わないモードでは戻さず空のまま＝重複なし扱い）。
+    """
+    from apps.biosample.rules.identifier import _ltp_values
+    prefixes = {v.strip() for r in getattr(submission, "records", None) or [] for v in _ltp_values(r)}
+    sub_id = getattr(submission, "submission_id", None)
+    if record_api.enabled():
+        cli_modes.db_checking("record-api", len(prefixes), "locus_tag_prefix")
+        usage = record_api.biosample_ltag_prefix_usage(prefixes)
+        cancelled = record_api.biosample_cancelled_samples(sub_id) if sub_id else set()
+        if usage is not None:
+            context.registered_locus_tag_prefixes = usage
+        if cancelled is not None:
+            context.cancelled_samples = cancelled
+        if (usage is not None and cancelled is not None) or record_api.only():
+            return
+    elif record_api.only():
+        return
     try:
         from common.db_manager import DatabaseManager
         from apps.biosample.db_meta import fetch_cancelled_samples, fetch_registered_locus_tag_prefixes
         cli_modes.db_checking("BioSample DB", 1, "locus_tag_prefix set")
         bs_conn = DatabaseManager().get_bs_conn()
-        context.registered_locus_tag_prefixes = fetch_registered_locus_tag_prefixes(bs_conn) or {}
-        sub_id = getattr(submission, "submission_id", None)
-        if sub_id:
+        if not context.registered_locus_tag_prefixes:
+            context.registered_locus_tag_prefixes = fetch_registered_locus_tag_prefixes(bs_conn) or {}
+        if sub_id and not context.cancelled_samples:
             context.cancelled_samples = fetch_cancelled_samples(bs_conn, sub_id) or set()
     except Exception as e:
         print(f"[WARN] locus_tag_prefix fetch failed: {e}", file=sys.stderr)

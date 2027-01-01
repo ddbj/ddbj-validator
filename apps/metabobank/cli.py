@@ -141,10 +141,9 @@ def _fetch_db_refs(context, sub, account):
     直接 SQL を使わないモード（B-2）では SQL に戻さず、BioSample 属性の突合もスキップする。
     """
     only = record_api.only()
-    if not only:
-        # BioSample 属性（MB_SR0021-0023）。account_biosamples もここで入るが、record API が
-        # 取れたら下で上書きする（umbrella 除外・permitted を API 側が解決するため）。
-        _fetch_biosample_attrs(context, sub, account)
+    # BioSample 属性（MB_SR0021-0023）。record API を既定にし、only モードでも record API で引く（段 2-3）。
+    # account_biosamples もここで入るが、下の引用可否で上書きする（umbrella 除外・permitted を API 側が解決する）。
+    _fetch_biosample_attrs(context, sub, account)
     if _fetch_refs_record_api(context, sub, account) or only:
         return
     # 実在判定（MB_IR0042 / MB_SR0051）は account を見ないので skip_auth でも取る。

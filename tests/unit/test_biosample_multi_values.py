@@ -148,8 +148,12 @@ def test_registered_prefix_sql_excludes_cancelled_status():
 
 
 def test_cli_fetches_cancelled_samples_for_the_submission(monkeypatch):
+    """record API が設定されていない環境では、直接 SQL で引く（2026-12-31 から record API が既定）。"""
     from apps.biosample import cli, db_meta
     import common.db_manager as dbm
+    from common import record_api
+    monkeypatch.delenv(record_api.BASE_URL_ENV, raising=False)
+    monkeypatch.delenv(record_api.ONLY_ENV, raising=False)
     monkeypatch.setattr(dbm.DatabaseManager, "get_bs_conn", lambda self: object())
     monkeypatch.setattr(db_meta, "fetch_registered_locus_tag_prefixes", lambda c: {"X": {"SSUB1"}})
     monkeypatch.setattr(db_meta, "fetch_cancelled_samples", lambda c, s: {f"{s}:S1"})

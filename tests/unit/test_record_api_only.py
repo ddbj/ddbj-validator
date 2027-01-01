@@ -196,13 +196,16 @@ def test_mb_fills_existing_and_citable(only, monkeypatch):
     from apps.metabobank.context import ValidationContext
     monkeypatch.setattr(only, "check_refs", _fake_resolve({"PRJDB1", "SAMD1"}, {"PRJDB1"}))
     # 直接 SQL の経路を通ったら失敗にする
-    monkeypatch.setattr(cli, "_fetch_biosample_attrs", lambda *a: pytest.fail("direct SQL"))
+    # BioSample 属性の突合は only モードでも record API で引く（2026-12-31。段 2-3）。
+    # ここでは呼ばれることだけ確かめる（中身は test_record_api_magetab_attrs.py）
+    called = []
+    monkeypatch.setattr(cli, "_fetch_biosample_attrs", lambda *a: called.append(a))
     monkeypatch.setattr(cli, "_fetch_existing_refs", lambda *a: pytest.fail("direct SQL"))
     ctx = ValidationContext(account="acct", skip_db=False, skip_ncbi=True, skip_auth=False)
     cli._fetch_db_refs(ctx, _mb_sub(["PRJDB1", "PRJDB2"], ["SAMD1", "SAMD2"]), "acct")
+    assert called
     assert ctx.existing_bioprojects == {"PRJDB1"} and ctx.existing_biosamples == {"SAMD1"}
     assert ctx.account_bioprojects == {"PRJDB1"} and ctx.account_biosamples == set()
-    assert ctx.biosample_attrs is None      # 属性の突合はスキップ
 
 
 def test_mb_skip_auth_fills_existing_only(only, monkeypatch):

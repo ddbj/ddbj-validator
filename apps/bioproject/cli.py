@@ -97,9 +97,12 @@ def _fetch_db_meta(context, submission, account):
             pfx = db_meta.fetch_biosample_locus_prefix(dm.get_bs_conn(), samds)
         context.umbrella_ok = umb if umbrella_refs else set()
         context.bs_locus_prefix = pfx if samds else {}
-        # 重複（R0004）は record API に title / description の一覧が無い（依頼中）ので直接 SQL のみ
-        if account and not only:
-            context.project_names = db_meta.fetch_account_project_names(dm.get_bp_conn(), account)
+        # 重複（R0004）の title / description も record API を既定にする（2026-12-31）
+        if account:
+            names = record_api.account_project_names(account) if api else None
+            if names is None and not only:
+                names = db_meta.fetch_account_project_names(dm.get_bp_conn(), account)
+            context.project_names = names or []
     except Exception as e:
         print(f"[WARN] bioproject DB meta fetch failed: {e}", file=sys.stderr)
 
