@@ -25,5 +25,4 @@ error	BS_R0114	bt14_unknown_institution
 error	BS_R0115	bt15_voucher_on_bacteria
 error	BS_R0138	bt12_bad_sex
 error	BS_R0142	bt18_html
-error	BS_R0143	bt22_dup_name
 error	BS_R0146	bt20_value_equals_name

@@ -22,8 +22,7 @@ rows=[
  ("bt19_non_ascii","non ascii character",{"description":"café sample"}),
  ("bt20_value_equals_name","value same as attribute name",{"tissue":"tissue"}),
  ("bt21_mandatory_missing","mandatory attribute empty",{"*collection_date":""}),
- ("bt22_dup_name","duplicated sample name 1",{"sex":"male"}),
- ("bt22_dup_name","duplicated sample name 2",{"sex":"female"}),
+ # sample_name の重複（BS_R0143）は入れない。D-way がファイル内の重複を先に断り、validator を呼ばないため（2027-01-01）
  ("bt24_dup_title_a","duplicated title",{"age":"31"}),
  ("bt24_dup_title_b","duplicated title",{"age":"32"}),
  ("bt26_identical_a","identical attributes",{"age":"40","biological_replicate":"1"}),
