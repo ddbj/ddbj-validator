@@ -6,6 +6,32 @@ from Bio.SeqFeature import BeforePosition, AfterPosition, FeatureLocation, Exact
 
 logger = logging.getLogger(__name__)
 
+
+class _CodonCache(dict):
+    """コドン（大文字）→ アミノ酸。初めてのコドンだけ Biopython に訳させて覚える。"""
+    def __init__(self, table_id):
+        self.table_id = table_id
+
+    def __missing__(self, codon):
+        aa = self[codon] = str(Seq(codon).translate(table=self.table_id))
+        return aa
+
+
+_codon_caches = {}
+
+
+def translate_codons(seq, table_id):
+    """長さが 3 の倍数の塩基配列（str）を訳す。結果もエラーも str(Seq(seq).translate(table=table_id)) と同じ。
+
+    Biopython はコドンごとに曖昧塩基と終止コドンの判定を通るので、CDS が多いと遅い（2026-12-29）。
+    """
+    cache = _codon_caches.get(table_id)
+    if cache is None:
+        cache = _codon_caches[table_id] = _CodonCache(table_id)
+    seq = seq.upper()
+    return "".join([cache[seq[i:i + 3]] for i in range(0, len(seq), 3)])
+
+
 def get_cds_translation_params(feature, default_table_id):
     """
     CDSフィーチャーの transl_table と codon_start を安全に取得する共通関数
@@ -45,7 +71,7 @@ def get_insdc_translation(feature, record, table_id, codon_start, cv_terms=None)
     main_seq = cds_seq[:main_len]
     remainder_seq = cds_seq[main_len:]
 
-    aa_seq = str(main_seq.translate(table=table_id)) if main_len > 0 else ""
+    aa_seq = translate_codons(str(main_seq), table_id) if main_len > 0 else ""
     loc = feature.location
     if not loc:
         return None

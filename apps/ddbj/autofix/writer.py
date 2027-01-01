@@ -6,6 +6,8 @@
 """
 import pickle
 import shutil
+from bisect import bisect_right
+from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -162,6 +164,52 @@ def _write_source_scope_ann(ann_path, file_updates, report_out_dir):
     return f"  => Cleaned ANN saved to: {fixed_ann}"
 
 
+class _UpdateIndex:
+    """提案を、当たる行の条件で引けるようにしたもの。
+
+    行ごとに全提案を見ると「行数 x 提案数」の照合になり、locus_tag などの提案が数千件あると
+    それだけで数十秒かかる（2026-12-30）。
+    """
+    def __init__(self, updates):
+        self.updates = updates
+        self.add_qualifiers = defaultdict(list)  # feature_line → 提案
+        # 条件 → 提案の番号（昇順）。COMMON の行にはどの entry の提案も当たるので、entry を問わない表も持つ
+        self._any_entry = defaultdict(list)
+        self._by_entry = defaultdict(list)
+        for i, u in enumerate(updates):
+            action = u.get("action", "")
+            old_value = str(u.get("old_value", "")).strip()
+            qualifier = str(u.get("qualifier", "")).strip()
+            if action == "update_location":
+                key = (action, str(u.get("feature_type", "")).strip(), old_value.replace(" ", ""))
+            elif action == "update_qualifier_in_feature":
+                key = (action, u.get("feature_line"), qualifier, old_value)
+            elif action == "update_qualifier":
+                key = (action, qualifier, old_value)
+            else:
+                if action == "add_qualifier":
+                    self.add_qualifiers[u.get("feature_line")].append(u)
+                continue
+            self._any_entry[key].append(i)
+            self._by_entry[str(u.get("entry", "")).strip(), key].append(i)
+
+    def next_match(self, after, active_entry, keys):
+        """after 番より後ろで、keys のどれかに当たる最初の提案を (番号, 提案) で返す。無ければ (after, None)。"""
+        best = None
+        for key in keys:
+            if active_entry in ("", "COMMON"):
+                found = (self._any_entry.get(key),)
+            else:
+                found = (self._by_entry.get((active_entry, key)), self._by_entry.get(("ALL_ENTRIES", key)))
+            for numbers in found:
+                if not numbers:
+                    continue
+                k = bisect_right(numbers, after)
+                if k < len(numbers) and (best is None or numbers[k] < best):
+                    best = numbers[k]
+        return (after, None) if best is None else (best, self.updates[best])
+
+
 def write_autofix_to_file(ann_lines, updates, out_path):
     current_entry = ""
     # 「今どの feature の中か」。継続行の qualifier を feature 単位で絞るために使う
@@ -180,6 +228,7 @@ def write_autofix_to_file(ann_lines, updates, out_path):
         if u.get("action") == "reorder_lines":
             for target, src in u.get("line_map", []):
                 line_map[int(target)] = int(src)
+    index = _UpdateIndex(updates)
 
     with open(out_path, "w", encoding="utf-8", newline="\n") as fout:
         for line_no_0, line in enumerate(ann_lines):
@@ -225,77 +274,43 @@ def write_autofix_to_file(ann_lines, updates, out_path):
             
             line_modified = False
 
-            for u in updates:
-                target_entry = str(u.get("entry", "")).strip()
-                
-                is_target_match = (
-                    target_entry == active_entry or 
-                    target_entry == "ALL_ENTRIES" or 
-                    active_entry in ("", "COMMON")
-                )
+            # この行に当たる提案だけを、提案の並び順に当てる。当てると値が変わるので、毎回引き直す
+            pos = -1
+            while True:
+                pos, u = index.next_match(pos, active_entry, (
+                    ("update_location", feat_type.strip(), loc_str.strip().replace(" ", "")),
+                    ("update_qualifier_in_feature", current_feature_line, qualifier.strip(), str(value).strip()),
+                    ("update_qualifier", qualifier.strip(), str(value).strip()),
+                ))
+                if u is None:
+                    break
+                if u["action"] == "update_location":
+                    cols[2] = str(u["new_value"])
+                    loc_str = cols[2]
+                else:
+                    if len(cols) == 3:
+                        cols.extend([str(u["qualifier"]), str(u["new_value"])])
+                    elif len(cols) == 4:
+                        cols.append(str(u["new_value"]))
+                    else:
+                        cols[4] = str(u["new_value"])
+                    qualifier = cols[3] if len(cols) > 3 else ""
+                    value = cols[4] if len(cols) > 4 else ""
+                line_modified = True
+                update_count += 1
 
-                if is_target_match:
-                    action = u.get("action", "")
-                    
-                    if action == "update_location":
-                        if feat_type.strip() == str(u.get("feature_type", "")).strip() and loc_str.strip().replace(" ", "") == str(u.get("old_value", "")).strip().replace(" ", ""):
-                            cols[2] = str(u["new_value"])
-                            loc_str = cols[2]
-                            line_modified = True
-                            update_count += 1
-                            
-                    elif action == "update_qualifier_in_feature":
-                        # feature_line で示された feature の中だけを対象にする。
-                        # codon_start のように同じ値が entry 内に多数ある qualifier 用。
-                        if current_feature_line != u.get("feature_line"):
-                            continue
-                        if qualifier.strip() != str(u.get("qualifier", "")).strip():
-                            continue
-                        if str(value).strip() != str(u.get("old_value", "")).strip():
-                            continue
-                        if len(cols) == 3:
-                            cols.extend([str(u["qualifier"]), str(u["new_value"])])
-                        elif len(cols) == 4:
-                            cols.append(str(u["new_value"]))
-                        else:
-                            cols[4] = str(u["new_value"])
-                        qualifier = cols[3] if len(cols) > 3 else ""
-                        value = cols[4] if len(cols) > 4 else ""
-                        line_modified = True
-                        update_count += 1
-
-                    elif action == "update_qualifier":
-                        q_file = qualifier.strip()
-                        q_target = str(u.get("qualifier", "")).strip()
-                        v_file = str(value).strip()
-                        v_target = str(u.get("old_value", "")).strip()
-
-                        if q_target == q_file and v_file == v_target:
-                            if len(cols) == 3:
-                                cols.extend([str(u["qualifier"]), str(u["new_value"])])
-                            elif len(cols) == 4:
-                                cols.append(str(u["new_value"]))
-                            else:
-                                cols[4] = str(u["new_value"])
-                                
-                            qualifier = cols[3] if len(cols) > 3 else ""
-                            value = cols[4] if len(cols) > 4 else ""
-                            line_modified = True
-                            update_count += 1
-                                        
             if line_modified:
                 fout.write("\t".join(cols) + "\n")
             else:
                 fout.write(line + "\n")
 
-            for u in updates:
-                if u.get("action") == "add_qualifier" and u.get("feature_line") == line_no:
-                    key = (line_no, str(u.get("qualifier", "")), str(u.get("new_value", "")))
-                    if key in added_qualifiers:
-                        continue
-                    added_qualifiers.add(key)
-                    fout.write(f"\t\t\t{u['qualifier']}\t{u['new_value']}\n")
-                    update_count += 1
+            for u in index.add_qualifiers.get(line_no, ()):
+                key = (line_no, str(u.get("qualifier", "")), str(u.get("new_value", "")))
+                if key in added_qualifiers:
+                    continue
+                added_qualifiers.add(key)
+                fout.write(f"\t\t\t{u['qualifier']}\t{u['new_value']}\n")
+                update_count += 1
                     
         for u in pending_new_features:
             if u.get("entry") == current_entry or current_entry == "":
