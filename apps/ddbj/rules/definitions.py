@@ -39,6 +39,8 @@ class ANN_DICT_VALIDATOR(BaseRule):
         
         active_divisions_dict = get_active_divisions(records, ddbj_dict, tax_data)
         active_dt_divisions = active_divisions_dict.get("datatype", set())
+        # ANN1800 用: 申告された datatype division（environmental_sample から足した ENV を含まない）
+        self._declared_dt_divisions = active_divisions_dict.get("declared", set())
 
         # =========================================================================
         # ファイル全体での unique_values 記録用辞書 (COMMONとENTRY跨ぎを検知するため)
@@ -316,11 +318,18 @@ class ANN_DICT_VALIDATOR(BaseRule):
                 if allowed_divs:
                     rule_id = q_def.get("division_rule_id", "ANN0000")
                     allowed_set = set(allowed_divs)
-                    
-                    if active_dt_divisions:
-                        if not active_dt_divisions.intersection(allowed_set):
+                    check_divs = active_dt_divisions
+                    if q_name == "environmental_sample":
+                        # ANN1800: active_dt_divisions には environmental_sample から ENV が自動で足されるため
+                        # それで判定すると常に通る。申告された division（DIVISION / DATATYPE）で判定し、
+                        # 申告が無い（ENV でない）ときも止める。
+                        check_divs = getattr(self, "_declared_dt_divisions", set()) or {"(none)"}
+
+                    if check_divs:
+                        active_dt_divisions_msg = check_divs
+                        if not check_divs.intersection(allowed_set):
                             divs_str = ", ".join(sorted(allowed_set))
-                            active_divs_str = ", ".join(sorted(active_dt_divisions))
+                            active_divs_str = ", ".join(sorted(active_dt_divisions_msg))
                             msg = f"The '{q_name}' qualifier is restricted to {divs_str} division entries. (current division: '{active_divs_str}')"
                             res = self.feature_result(record, feature, msg, level="error", qualifier=q_name, entry=getattr(feature, 'original_entry_id', entry_id), rule=rule_id, target=f_type)
                             results.append(res)
