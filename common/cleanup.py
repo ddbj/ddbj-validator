@@ -37,7 +37,7 @@ def space_like_table():
 
 def normalize_space_like(v):
     """空白に似た文字だけを半角空白にする（strip・畳み込みはしない）。"""
-    if not v:
+    if not v or v.isascii():   # 表の文字はすべて非 ASCII。ASCII だけの値は見なくてよい
         return v
     table = space_like_table()
     if not any(ch in table for ch in v):

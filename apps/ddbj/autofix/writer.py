@@ -376,14 +376,10 @@ def fast_copy_and_fix_fasta(fasta_content, dst_fasta_path):
     if not fasta_content:
         return
 
-    data = fasta_content
-    if data.startswith('>'):
-        data = data[1:]
+    from apps.ddbj.parser import iter_fasta_blocks
 
-    blocks = data.split('\n>')
-    
     with open(dst_fasta_path, 'w', encoding='utf-8', newline='\n') as f:
-        for block in blocks:
+        for block in iter_fasta_blocks(fasta_content):
             if not block or block.isspace():
                 continue
                 

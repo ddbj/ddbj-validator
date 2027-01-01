@@ -1,5 +1,6 @@
 import re
 import logging
+import numpy as np
 from Bio.Data import CodonTable
 from Bio.Seq import Seq
 from Bio.SeqFeature import BeforePosition, AfterPosition, FeatureLocation, ExactPosition
@@ -20,15 +21,40 @@ class _CodonCache(dict):
 _codon_caches = {}
 
 
+# NumPy でまとめて訳すための表（issue #28）。塩基 → 0..3（T C A G）、それ以外は 255
+_BASES = "TCAG"
+_BASE_INDEX = np.full(256, 255, dtype=np.uint8)
+for _i, _b in enumerate(_BASES.encode("ascii")):
+    _BASE_INDEX[_b] = _i
+_np_tables = {}
+
+
+def _np_table(table_id, cache):
+    """コドン番号（16a + 4b + c）→ アミノ酸 1 文字の配列。中身は Biopython に訳させた _CodonCache と同じ。"""
+    table = _np_tables.get(table_id)
+    if table is None:
+        aas = "".join(cache[a + b + c] for a in _BASES for b in _BASES for c in _BASES)
+        table = _np_tables[table_id] = np.frombuffer(aas.encode("ascii"), dtype=np.uint8)
+    return table
+
+
 def translate_codons(seq, table_id):
     """長さが 3 の倍数の塩基配列（str）を訳す。結果もエラーも str(Seq(seq).translate(table=table_id)) と同じ。
 
     Biopython はコドンごとに曖昧塩基と終止コドンの判定を通るので、CDS が多いと遅い（2026-12-29）。
+    ACGT だけの配列は NumPy で一度に引く（コドンを 1 つずつ辞書で引くループも遅いため。issue #28）。
+    曖昧塩基（N、R など）・U・ASCII 以外を含む配列と、長さが 3 の倍数でない配列は、コドンごとに引く。
     """
     cache = _codon_caches.get(table_id)
     if cache is None:
         cache = _codon_caches[table_id] = _CodonCache(table_id)
     seq = seq.upper()
+    if len(seq) % 3 == 0 and seq.isascii():
+        idx = _BASE_INDEX[np.frombuffer(seq.encode("ascii"), dtype=np.uint8)]
+        if not (idx == 255).any():
+            idx = idx.reshape(-1, 3)
+            codons = idx[:, 0] * 16 + idx[:, 1] * 4 + idx[:, 2]
+            return _np_table(table_id, cache)[codons].tobytes().decode("ascii")
     return "".join([cache[seq[i:i + 3]] for i in range(0, len(seq), 3)])
 
 

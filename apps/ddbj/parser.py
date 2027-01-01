@@ -137,16 +137,28 @@ def has_seq_cleanup_chars(seq):
     return any(c in seq for c in _SEQ_CLEANUP_CHARS)
 
 
+def iter_fasta_blocks(fasta_content):
+    """FASTA の全文を '\n>' で区切ったブロックを 1 つずつ返す。
+
+    `fasta_content[1:].split('\n>')`（先頭が '>' のとき）と同じ並びだが、全文の写しもブロックの
+    リストも作らない（数 GB の FASTA で全文の 2 倍のメモリを使っていた。issue #28）。
+    """
+    start = 1 if fasta_content.startswith('>') else 0
+    while True:
+        end = fasta_content.find('\n>', start)
+        if end < 0:
+            yield fasta_content[start:]
+            return
+        yield fasta_content[start:end]
+        start = end + 2
+
+
 def _parse_fasta_blocks(fasta_content, records, parse_errors, ann_path):
     """FASTA文字列をパースして SeqRecord を初期化する"""
     if not fasta_content:
         return
-        
-    data = fasta_content
-    if data.startswith('>'):
-        data = data[1:]
 
-    for block in data.split('\n>'):
+    for block in iter_fasta_blocks(fasta_content):
         if not block or block.isspace():
             continue
             

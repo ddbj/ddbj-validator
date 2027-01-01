@@ -47,6 +47,15 @@ class ANN_DICT_VALIDATOR(BaseRule):
         # =========================================================================
         global_seen_unique_values = {}
 
+        # 指摘の無かった feature の中身（型 ＋ qualifier と値の並び）を覚え、同じ中身の feature は調べ直さない
+        # （assembly_gap が 100 万個並ぶ WGS など。issue #28）。下の 4 つの検査は feature の中身と
+        # ファイルで一定の値（辞書・datatype・COMMON の件数・taxonomy）だけで決まるので、同じ中身なら
+        # 結果も同じ（空）。例外は 2 つで、どちらも覚えない:
+        # - COMMON の feature（_check_field_place が entry で分岐する）
+        # - unique_values の qualifier を持つ feature（見た値の集合が feature をまたいで変わる）
+        clean_signatures = set()
+        unique_quals = {q for q, d in qualifiers_dict.items() if isinstance(d, dict) and d.get("unique_values")}
+
         # ファイル内の全エントリをループ
         for entry_id, record in records.items():
             local_counts = self._count_local_features(record)
@@ -68,7 +77,15 @@ class ANN_DICT_VALIDATOR(BaseRule):
                 
                 if not f_def:
                     continue
-                    
+
+                signature = None
+                if entry_id != "COMMON" and unique_quals.isdisjoint(feature.qualifiers):
+                    signature = (dict_key, tuple((q, tuple(v) if isinstance(v, list) else v)
+                                                 for q, v in feature.qualifiers.items()))
+                    if signature in clean_signatures:
+                        continue
+                n_before = len(results)
+
                 # field_place に基づくチェック
                 results.extend(self._check_field_place(
                     entry_id, record, feature, f_def, common_counts
@@ -81,7 +98,7 @@ class ANN_DICT_VALIDATOR(BaseRule):
 
                 # Qualifierの詳細検証 (存在許可、重複値、許容値、型、フォーマット等)
                 results.extend(self._check_qualifiers_details(
-                    entry_id, record, feature, f_def, qualifiers_dict, 
+                    entry_id, record, feature, f_def, qualifiers_dict,
                     active_datatypes, active_dt_divisions, ddbj_dict, cv_terms, tax_data,
                     global_seen_unique_values, entry_seen_unique_values, context
                 ))
@@ -90,6 +107,9 @@ class ANN_DICT_VALIDATOR(BaseRule):
                 results.extend(self._check_exclusions_and_dependencies(
                     entry_id, record, feature, ddbj_dict
                 ))
+
+                if signature is not None and len(results) == n_before:
+                    clean_signatures.add(signature)
 
         return results
         

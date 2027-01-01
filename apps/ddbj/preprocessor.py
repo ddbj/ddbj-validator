@@ -86,6 +86,9 @@ def keep_source_scope_lines(lines):
 # （fasta_path_str は None でもよい。FASTA 内容は "" を返す）。
 # source_only=True（--scope source）のときは .ann を最後まで読むが COMMON と source だけを残し、FASTA は読まない。
 # read_fasta=False は .ann を全部読んで FASTA だけ読まない（--scope source のフェーズ 3。fixed/ の .ann を書く）
+_LINE_CACHE_MAX = 100_000
+
+
 def preprocess_files(ann_path_str: str, fasta_path_str, common_only: bool = False,
                      source_only: bool = False, read_fasta=None, cleanup: bool = True) -> tuple[list, str, list]:
     """cleanup=False は値に手を入れない読み方（patent 用）。
@@ -120,6 +123,7 @@ def preprocess_files(ann_path_str: str, fasta_path_str, common_only: bool = Fals
     ann0170_count = 0
     ann0185_count = 0
     space_like_count = 0
+    line_cache = {}   # 整える前の行 → (整えた行, ANN0180 / ANN0170 / ANN0185 の件数の増分)
     
     if common_only:
         # 最初の COMMON 以外のエントリ行で読むのをやめる（数百 MB の ann を丸ごと読まない）。
@@ -156,11 +160,10 @@ def preprocess_files(ann_path_str: str, fasta_path_str, common_only: bool = Fals
             cleaned_ann_lines.append(clean_line)
             continue
             
-        # 空白(スペース・タブ)をすべて除去し、小文字化して判定する
-        normalized_line = re.sub(r'\s+', '', clean_line).lower()
-        
-        # 前方一致でヘッダーをキャッチする
-        if normalized_line.startswith("entryfeature"):
+        # 空白(スペース・タブ)をすべて除去し、小文字化して前方一致でヘッダーをキャッチする。
+        # 空白を除いた先頭が e / E でなければヘッダーではないので、正規表現をかけない（全行にかけると重い）
+        if clean_line.lstrip()[:1] in ("e", "E") and \
+                re.sub(r'\s+', '', clean_line).lower().startswith("entryfeature"):
             if cleanup:
                 _add_warn("warning", "ANN0190", "file/format", "ALL",
                           f"[Auto-cleanup] Header line was detected and automatically removed. (Line {line_no})",
@@ -170,6 +173,18 @@ def preprocess_files(ann_path_str: str, fasta_path_str, common_only: bool = Fals
             cleaned_ann_lines.append("") 
             continue  # これ以降のカラム分割やエントリーとしての格納処理はスキップ
         
+        # 同じ中身の行（assembly_gap の qualifier 行など、WGS では同じ行が数十万回並ぶ）は、
+        # 一度整えた結果を使い回す。行番号つきの指摘（ANN0140 / ANN0040 / ANN0050）が出ない行だけ覚える
+        cached = line_cache.get(clean_line)
+        if cached is not None:
+            out_line, d180, d170, d185 = cached
+            ann0180_count += d180
+            ann0170_count += d170
+            ann0185_count += d185
+            cleaned_ann_lines.append(out_line)
+            continue
+        counts_before = (ann0180_count, ann0170_count, ann0185_count)
+
         cols = clean_line.split('\t')
         num_cols = len(cols)
                 
@@ -227,8 +242,14 @@ def preprocess_files(ann_path_str: str, fasta_path_str, common_only: bool = Fals
 
         if len(clean_line) > 10000:
             _add_warn("fatal", "ANN0050", "", entry_id, f"Line exceeds 10,000 characters. (Line {line_no})", "annotation")
-            
-        cleaned_ann_lines.append('\t'.join(cleaned_cols))
+
+        out_line = '\t'.join(cleaned_cols)
+        # locus_tag の行のように 1 回しか出ない行も多いので、覚える数に上限を置く（メモリを増やさない）
+        if len(line_cache) < _LINE_CACHE_MAX and num_cols in (3, 4, 5) and clean_line.isascii() \
+                and len(clean_line) <= 10000:
+            line_cache[clean_line] = (out_line, ann0180_count - counts_before[0],
+                                      ann0170_count - counts_before[1], ann0185_count - counts_before[2])
+        cleaned_ann_lines.append(out_line)
 
     if ann0180_count > 0:
         _add_warn("warning", "ANN0180", "file/format", "ALL", 
