@@ -21,8 +21,11 @@
 2. https://trace.ddbj.nig.ac.jp/D-way/contents/bs/bs_attribute に、validator のテスト account
    （validator dev の `.env` の `ACCOUNT_A`、パスワードは `ACCOUNT_A_PASS`）でログインする
 3. https://trace.ddbj.nig.ac.jp/D-way/contents/bs/bs_submission_detail?submission_id=SSUB052395 を開く
-4. 「ファイルを選択」で `SSUB052395_browser_test.txt` を選び、**Continue**
-5. 画面に出た error / warning を `SSUB052395_browser_test.expected.tsv` と突き合わせる
+4. ATTRIBUTES タブに**前回のファイルが添付済み**（ファイル名の横に **Delete**）なら、先に **Delete** で外す。
+   同じ SSUB を使い回すので前回のファイルが残っている。外さずに上げ直しても差し替わらず、検証の画面に進まなかった
+   （2027-01-01 に踏んだ）。外すと「ファイルを選択」が出る
+5. 「ファイルを選択」で `SSUB052395_browser_test.txt` を選び、**Continue**
+6. 画面に出た error / warning を `SSUB052395_browser_test.expected.tsv` と突き合わせる
    - 全部出ていれば OK。**submit はしない**（Continue での検証まで。下の「注意」）
    - 出ないもの・余計なものがあれば、validator prod の版（`make deploy-check`）と画面を控えて報告する
 
