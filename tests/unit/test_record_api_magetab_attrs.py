@@ -3,7 +3,7 @@
 `common/magetab/biosample.fetch_attrs_gated` が
 - allowed（account 所有 ∪ 許可）を `citable/check` の authorized から、
 - 属性を `/api/biosample/samples` から（allowed で絞った SAMD だけ）
-取り、直接 SQL と同じ形で context に入れることを固定する。
+取り、旧直接 SQL と同じ形で context に入れることを固定する。
 
 実行: リポジトリルートで `.venv/bin/python -m pytest tests/unit/test_record_api_magetab_attrs.py`
 """
@@ -27,11 +27,6 @@ def _sub(*samds):
 @pytest.fixture
 def api(monkeypatch):
     monkeypatch.setenv(record_api.BASE_URL_ENV, "https://record.example/")
-    monkeypatch.delenv(record_api.ONLY_ENV, raising=False)
-    import common.magetab.biosample as m
-    # 直接 SQL に戻ったら失敗にする
-    monkeypatch.setattr(m, "fetch_allowed_samds", lambda *a: pytest.fail("直接 SQL に戻った"))
-    monkeypatch.setattr(m, "fetch_biosample_attrs", lambda *a, **k: pytest.fail("直接 SQL に戻った"))
     return record_api
 
 
@@ -68,24 +63,10 @@ def test_without_account_there_is_no_gate(api, monkeypatch):
     assert set(ctx.biosample_attrs) == {"SAMD00000001", "SAMD00000002"}
 
 
-def test_only_mode_failure_skips_the_comparison(api, monkeypatch):
-    monkeypatch.setenv(record_api.ONLY_ENV, "1")
-    monkeypatch.setattr(record_api, "check_refs", lambda *a: None)
-    monkeypatch.setattr(record_api, "biosample_samples", lambda s: pytest.fail("ゲート無しで読んだ"))
+def test_failure_stops_the_validation(api, monkeypatch):
+    def boom(*a, **k):
+        raise ConnectionError("refused")
+    monkeypatch.setattr(record_api.requests, "get", boom)
     ctx = types.SimpleNamespace()
-    mbs.fetch_attrs_gated(ctx, _sub("SAMD00000001"), "acct", COLS, "w")
-    assert ctx.allowed_biosamples is None
-    assert ctx.biosample_attrs is None
-
-
-def test_api_failure_falls_back_to_sql_outside_only_mode(monkeypatch):
-    monkeypatch.setenv(record_api.BASE_URL_ENV, "https://record.example/")
-    monkeypatch.delenv(record_api.ONLY_ENV, raising=False)
-    monkeypatch.setattr(record_api, "check_refs", lambda *a: None)
-    monkeypatch.setattr(mbs, "fetch_allowed_samds", lambda a, r: {"SAMD00000001"})
-    monkeypatch.setattr(mbs, "fetch_biosample_attrs",
-                        lambda sub, cols, allowed=None: {"SAMD00000001": {"x": "1"}})
-    ctx = types.SimpleNamespace()
-    mbs.fetch_attrs_gated(ctx, _sub("SAMD00000001"), "acct", COLS, "w")
-    assert ctx.allowed_biosamples == {"SAMD00000001"}
-    assert ctx.biosample_attrs == {"SAMD00000001": {"x": "1"}}
+    with pytest.raises(record_api.Unavailable):
+        mbs.fetch_attrs_gated(ctx, _sub("SAMD00000001"), "acct", COLS, "w")

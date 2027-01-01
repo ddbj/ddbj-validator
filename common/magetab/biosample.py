@@ -5,7 +5,6 @@ core を提供する。ルール ID / level / autofix の付け方は各 app の
 比較対象は definitions.biosample_sync（biosample_ref_columns / sync_characteristics）。
 """
 import re
-import sys
 
 _SAMD = re.compile(r"^SAMD\d+$")
 
@@ -112,28 +111,6 @@ def iter_value_mismatches(sub, context, attrs, cols):
                 yield samd, attr, sdrf_v, bs_v, ri
 
 
-def fetch_allowed_samds(account, referenced):
-    """account が参照可能な SAMD 集合（所有 ∪ ext_permit）を返す。account 無しなら None（＝ゲートしない）。
-
-    account 外の SAMD は「承認されていないデータ」として内容一致チェック（値突合/autofix）から除外するための
-    ゲート集合（ddbj の authorized accessions と同方針）。DB 例外時は None で graceful degrade（従来どおり全参照）。
-    referenced は SDRF が参照する SAMD 集合。owned∪permit の解決は DRA db_meta を再利用する。
-    """
-    if not account or not referenced:
-        return None
-    try:
-        from common.db_manager import DatabaseManager
-        from apps.dra import db_meta
-        dm = DatabaseManager()
-        try:
-            dra_conn = dm.get_dra_conn()
-        except Exception:
-            dra_conn = None
-        return db_meta.fetch_account_biosamples(dm.get_bs_conn(), dra_conn, account, referenced)
-    except Exception:
-        return None
-
-
 def _gated_samds(sub, cols, allowed):
     """SDRF の参照列から SAMD を集め、allowed（None ならゲートしない）で絞る。"""
     samds = set()
@@ -150,98 +127,36 @@ def _gated_samds(sub, cols, allowed):
     return samds
 
 
-def fetch_biosample_attrs(sub, cols, allowed=None):
-    """参照 SAMD の BioSample 属性を内部 DB から取得。{SAMD: {attr: value}} を返す。
+def fetch_attrs_gated(context, sub, account, cols, warn_prefix=None, share_account_biosamples=False):
+    """参照 SAMD の BioSample 属性取得 ＋ account/permit ゲートの共通処理（gea/mb 共有。record API）。
 
-    参照 SAMD が無ければ {}。DB 例外は呼び出し側で捕捉する（ここでは投げる）。
-    allowed（account 所有 ∪ permit）が指定された場合、account 外の SAMD の属性は取得しない
-    （承認されていないデータを読まない）。allowed が None のときは全参照 SAMD を取得（従来どおり）。
-    """
-    from common.db_manager import DatabaseManager
-    samds = _gated_samds(sub, cols, allowed)
-    if not samds:
-        return {}
-    conn = DatabaseManager().get_bs_conn()
-    attrs = {}
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT acc.accession_id, attr.attribute_name, attr.attribute_value "
-            "FROM mass.attribute attr JOIN mass.accession acc USING(smp_id) "
-            "WHERE acc.accession_id = ANY(%s)", (sorted(samds),))
-        for acc_id, name, value in cur.fetchall():
-            attrs.setdefault(str(acc_id).strip(), {})[str(name).strip()] = value
-    return attrs
-
-
-def _api_allowed_and_attrs(account, referenced, sub, cols):
-    """record API で allowed（account 所有 ∪ 外部参照許可）と属性を取る（2026-12-31）。
-    (allowed, attrs) を返す。取れなかったほうは _FAILED。
-
-    - allowed: `citable/check` の **authorized**（登録した・許可された。status・umbrella を問わない）。
-      直接 SQL（`apps/dra/db_meta.fetch_account_biosamples`）は所有者自身の Withdrawn / Canceled を外していたが、
+    - `[record-api] Checking N samples...` を表示（参照 SAMD 数）
+    - allowed（account が登録した・外部参照を許可された SAMD。account 無しは None＝ゲート無し）を
+      `citable/check` の **authorized** で解決し `context.allowed_biosamples` に格納。
+      直接 SQL（2027-01-01 に消した）は所有者自身の Withdrawn / Canceled を外していたが、
       ゲートは「他人のデータを読まない」ためのものなので、自分の取り下げ済みを読んでも害はない
       （本番 DB の 40 account・1,924 SAMD で SQL と一致、所有者自身の取り下げ済み 60 件中 1 件だけ違った）
-    - attrs: `/api/biosample/samples?ids=`（SQL と同じ全属性。本番 DB の 500 SAMD で一致）
-    """
-    from common import record_api
-    allowed = None
-    if account and referenced:
-        chk = record_api.check_refs(account, referenced)
-        if chk is None:
-            return _FAILED, _FAILED
-        ref_u = {r.upper() for r in referenced}
-        allowed = {a for a in (chk.authorized or set()) if a in ref_u}
-    samds = _gated_samds(sub, cols, allowed)
-    if not samds:
-        return allowed, {}
-    got = record_api.biosample_samples(sorted(samds))
-    if got is None:
-        return allowed, _FAILED
-    attrs = {}
-    for samd, d in got.items():
-        attrs[str(samd).strip()] = {k: v for k, v in d.items() if k != "status_id"}
-    return allowed, attrs
+    - allowed ゲートで属性を `/api/biosample/samples?ids=` から取得し `context.biosample_attrs` に格納
+      （SQL と同じ全属性。本番 DB の 500 SAMD で一致）
 
-
-_FAILED = object()
-
-
-def fetch_attrs_gated(context, sub, account, cols, warn_prefix, share_account_biosamples=False):
-    """参照 SAMD の BioSample 属性取得 ＋ account/permit ゲートの共通処理（gea/mb 共有）。
-
-    手順:
-    - `[record-api]`（または `[BioSample DB]`）`Checking N samples...` を表示（参照 SAMD 数）
-    - allowed（account 所有∪permit。account 無しは None＝ゲート無し）を解決し `context.allowed_biosamples` に格納
-    - allowed ゲートで属性を取得し `context.biosample_attrs` に格納（例外は WARN で吸収）
-
-    **record API を既定にする**（2026-12-31。段 2-3）。取れなければ直接 SQL に戻す。
-    直接 SQL を使わないモード（`DDBJ_RECORD_API_ONLY`）では戻さず、属性は None（突合をスキップ）。
+    届かなければ record_api.Unavailable で検証を止める。`warn_prefix` は互換のため受けるだけ。
 
     share_account_biosamples=True のとき、allowed を `context.account_biosamples` にも共有する
     （gea の GEA_REF0002 用。同一の参照 SAMD 集合なので再クエリを避ける）。
     """
     from common import cli_modes, record_api
     referenced = referenced_samds(sub, cols)
-    api = record_api.enabled()
-    cli_modes.db_checking("record-api" if api else "BioSample DB", len(referenced), "sample")
-    allowed = attrs = _FAILED
-    if api:
-        allowed, attrs = _api_allowed_and_attrs(account, referenced, sub, cols)
-    if (allowed is _FAILED or attrs is _FAILED) and not record_api.only():
-        try:
-            if allowed is _FAILED:
-                allowed = fetch_allowed_samds(account, referenced)
-            attrs = fetch_biosample_attrs(sub, cols, allowed=allowed)
-        except Exception as e:
-            print(f"[WARN] {warn_prefix}: {e}", file=sys.stderr)
-            attrs = None
-    if allowed is _FAILED:
-        allowed = None
-    if attrs is _FAILED:
-        attrs = None
-    if allowed is None and account and record_api.only():
-        # ゲートが分からないまま他人の属性を突き合わせない
-        attrs = None
+    cli_modes.db_checking("record-api", len(referenced), "sample")
+    allowed = None
+    if account and referenced:
+        chk = record_api.check_refs(account, referenced)
+        ref_u = {r.upper() for r in referenced}
+        allowed = {a for a in (chk.authorized or set()) if a in ref_u}
+    samds = _gated_samds(sub, cols, allowed)
+    attrs = {}
+    if samds:
+        for samd, d in record_api.biosample_samples(sorted(samds)).items():
+            attrs[str(samd).strip()] = {k: v for k, v in d.items() if k != "status_id"}
     context.allowed_biosamples = allowed
     if share_account_biosamples and allowed is not None:
         context.account_biosamples = allowed

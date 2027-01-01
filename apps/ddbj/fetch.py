@@ -4,30 +4,20 @@
 organism / BioProject / BioSample / DRR / journal を集め、ソースごとに 1 回だけ問い合わせて
 `ValidationContext` を組む。アカウント権限の事前チェック（gatekeeper）もここ。
 状態は self（pairs / jobs / skip_* / account_id / emit_biosample_tsv など）を読み書きする。
-2026-09-15 に apps/ddbj/orchestrator.py から移動（中身は不変）。
+2026-09-15 に apps/ddbj/orchestrator.py から移動。2027-01-01 から BioProject / BioSample / DRA と権限は
+record API だけで引く（直接 SQL で引くのは taxonomy と journal だけ）。
 """
 import logging
 from concurrent.futures import ProcessPoolExecutor
 
 from common.db_manager import DatabaseManager
-from apps.ddbj.db_metadata import (
-    fetch_biosample_data, fetch_biosample_submitters, fetch_biosample_smp_ids,
-    fetch_bp_psubs, fetch_dra_refs, fetch_prjdb_by_psub, fetch_samd_by_smp_id,
-    fetch_dra_library_metadata, fetch_drr_status, fast_extract_db_keys
-)
+from apps.ddbj.db_metadata import fast_extract_db_keys
 from common import record_api
 from common.db_taxonomy import fetch_taxonomy_data, fetch_taxonomy_name_variants
 from common.ncbi_api import check_ncbi_public_status
 from apps.ddbj.context import ValidationContext
 
 logger = logging.getLogger(__name__)
-
-
-def _via_record_api(fn, *args):
-    """record API があれば fn(*args) を返す。未設定・失敗なら None（呼び出し側は直接 SQL に戻す）。"""
-    if not record_api.enabled():
-        return None
-    return fn(*args)
 
 
 def _authorized_by_record_api(account, projects, samds, drrs):
@@ -39,18 +29,13 @@ def _authorized_by_record_api(account, projects, samds, drrs):
     validator が DB の内部規約を知らずに済む。umbrella や引用できない status は権限の問題ではない
     ので「権限あり」に数える（`record_api.RefCheck.authorized`）。
 
-    API が未設定・失敗なら None（呼び出し側は直接 SQL に戻す）。
+    record API に届かなければ Unavailable（検証を止める）。
     """
-    if not record_api.enabled():
-        return None
     refs = set(projects) | set(samds) | set(drrs)
     if not refs:
         return set(), set(), set()
     print(f"[record-api] Checking {len(refs)} references...")
     chk = record_api.check_refs(account, refs)
-    if chk is None or chk.authorized is None:
-        print("[record-api] failed, falling back to the internal DB")
-        return None
     up = lambda xs: {str(x).strip().upper() for x in xs}
     a = chk.authorized
     return a & up(projects), a & up(samds), a & up(drrs)
@@ -104,7 +89,7 @@ class ExternalFetchMixin:
         ncbi_check_prjs, ncbi_check_sams, ncbi_check_sras = set(), set() , set()
         
         bp_psubs, dra_refs, tax_data, bs_data = {}, {}, {}, {}
-        bs_submitters, bs_smp_ids, psub_to_prjdb, smp_id_to_samd = {}, {}, {}, {}
+        bs_submitters, bs_smp_ids = {}, {}
         dra_lib_meta = {}
         drr_status = {}
         ncbi_private_accs = set() 
@@ -142,23 +127,15 @@ class ExternalFetchMixin:
                     auth_prjs = auth_sams = auth_drrs = None
                     if not self.is_curator_mode and self.account_id:
                         print(f"\n[Auth Check] Verifying access rights for account: '{self.account_id}'...")
-                        auth = _authorized_by_record_api(self.account_id, all_projects, all_samds, all_drrs)
-                        if auth is not None:
-                            auth_prjs, auth_sams, auth_drrs = auth
-                        else:
-                            from apps.ddbj.db_auth import fetch_authorized_accessions
-                            auth_prjs, auth_sams, auth_drrs = fetch_authorized_accessions(
-                                db_manager.get_bp_conn(),
-                                db_manager.get_bs_conn(),
-                                db_manager.get_dra_conn(),
-                                self.account_id
-                            )
+                        auth_prjs, auth_sams, auth_drrs = _authorized_by_record_api(
+                            self.account_id, all_projects, all_samds, all_drrs)
                         # unauthorized の確定は DB メタ取得の後（下の「アカウント権限の確定」）。
                         # 実在しない accession を権限エラーに混ぜないため、実在集合が要る。
 
                     if all_organisms or all_samds or all_projects or all_drrs:
                         print("\nChecking Internal DB...")
 
+                    # Taxonomy は g-actual を直接引く（record API に移さないもの。journal も同じ）
                     if all_organisms:
                         lbl = "organism" if len(all_organisms) == 1 else "organisms"
                         print(f"[Taxonomy DB] Checking {len(all_organisms)} {lbl}...")
@@ -171,40 +148,29 @@ class ExternalFetchMixin:
                             variants = fetch_taxonomy_name_variants(db_manager.get_tax_conn(), ut_ids)
                             for info in tax_data.values():
                                 info["name_variants"] = variants.get(str(info.get("tax_id")), set())
-                        
+
+                    # BioProject / BioSample / DRA は record API で引く（届かなければ Unavailable で検証を止める）
                     if all_projects:
                         lbl = "project" if len(all_projects) == 1 else "projects"
                         print(f"[BioProject DB] Checking {len(all_projects)} {lbl}...")
-                        bp_psubs = _via_record_api(record_api.bp_psubs, list(all_projects))
-                        if bp_psubs is None:
-                            bp_psubs = fetch_bp_psubs(db_manager.get_bp_conn(), list(all_projects))
+                        bp_psubs = record_api.bp_psubs(list(all_projects))
 
                     if all_samds:
                         samd_list = list(all_samds)
                         lbl = "sample" if len(samd_list) == 1 else "samples"
                         print(f"[BioSample DB] Checking {len(samd_list)} {lbl}...")
-                        api_bs = _via_record_api(record_api.biosample_samples, samd_list)
-                        api_subs = _via_record_api(record_api.biosample_submitters, samd_list) \
-                            if api_bs is not None else None
-                        if api_bs is not None and api_subs is not None:
-                            # record API（2026-12-30）。smp_id は返らないので、実在の印（ANN0450 等）
-                            # として SAMD を値に入れる。DRA → BioSample は下の DRR 照会が SAMD で返す
-                            bs_data, bs_submitters = api_bs, api_subs
-                            bs_smp_ids = {s: s for s in api_bs}
-                        else:
-                            bs_data = fetch_biosample_data(db_manager.get_bs_conn(), samd_list)
-                            bs_submitters = fetch_biosample_submitters(db_manager.get_bs_conn(), samd_list)
-                            bs_smp_ids = fetch_biosample_smp_ids(db_manager.get_bs_conn(), samd_list)
+                        bs_data = record_api.biosample_samples(samd_list)
+                        bs_submitters = record_api.biosample_submitters(samd_list)
+                        # 実在の印（ANN0450 等）。record API は smp_id を返さないので SAMD を値にする
+                        bs_smp_ids = {s: s for s in bs_data}
 
                         # -b/--biosample: SSUB 単位の全サンプル＋属性を取得（更新用 TSV 生成のため）
                         if self.emit_biosample_tsv:
-                            # record API を既定にする（段 2-5）。取れなければ直接 SQL（only モードでは戻さない）
-                            got = _via_record_api(record_api.biosample_ssub, samd_list)
-                            if got is None and record_api.only():
-                                got = ({}, set())
+                            got = record_api.biosample_ssub(samd_list)
                             if got is None:
-                                from apps.ddbj.db_meta_biosample import fetch_biosample_ssub
-                                got = fetch_biosample_ssub(db_manager.get_bs_conn(), samd_list)
+                                print("[WARN] A BioSample submission is too large to read from record-api. "
+                                      "SSUB TSV was not generated.")
+                                got = ({}, set())
                             self.biosample_ssub, found = got
                             self._biosample_found_samds = found
                             self._biosample_input_samds = set(samd_list)
@@ -212,33 +178,9 @@ class ExternalFetchMixin:
                     if all_drrs:
                         lbl = "DRA Run" if len(all_drrs) == 1 else "DRA Runs"
                         print(f"[DRA DB] Checking {len(all_drrs)} {lbl}...")
-                        api_runs = _via_record_api(record_api.dra_runs, list(all_drrs))
-                        api_status = _via_record_api(record_api.drr_statuses, list(all_drrs)) \
-                            if api_runs is not None else None
-                        dra_via_api = api_runs is not None and api_status is not None
-                        if dra_via_api:
-                            # record API（2026-12-30。`/api/dra/run`）。参照は PRJDB / SAMD で返るので、
-                            # ANN0481 / ANN0491 はそれを直接読む（PSUB → PRJDB、smp_id → SAMD の引き直しは要らない）
-                            dra_refs, dra_lib_meta = _dra_from_record_api(api_runs)
-                            drr_status = api_status
-                        else:
-                            dra_refs = fetch_dra_refs(db_manager.get_dra_conn(), list(all_drrs))
-                            dra_lib_meta = fetch_dra_library_metadata(db_manager.get_dra_conn(), list(all_drrs))
-                            drr_status = fetch_drr_status(db_manager.get_dra_conn(), list(all_drrs))
-
-                        if dra_refs and not dra_via_api:
-                            dra_psubs, dra_smps = set(), set()
-                            for refs in dra_refs.values():
-                                for r in refs:
-                                    if r.startswith("PSUB"): dra_psubs.add(r)
-                                    elif r.isdigit(): dra_smps.add(int(r))
-                            
-                            if dra_psubs:
-                                psub_to_prjdb = _via_record_api(record_api.prjdb_by_psub, list(dra_psubs))
-                                if psub_to_prjdb is None:
-                                    psub_to_prjdb = fetch_prjdb_by_psub(db_manager.get_bp_conn(), list(dra_psubs))
-                            if dra_smps:
-                                smp_id_to_samd = fetch_samd_by_smp_id(db_manager.get_bs_conn(), list(dra_smps))
+                        # 参照は PRJDB / SAMD で返るので、ANN0481 / ANN0491 はそれを直接読む
+                        dra_refs, dra_lib_meta = _dra_from_record_api(record_api.dra_runs(list(all_drrs)))
+                        drr_status = record_api.drr_statuses(list(all_drrs))
 
                     # =========================================================
                     # アカウント権限の確定（実在しない accession は除く）
@@ -355,8 +297,6 @@ class ExternalFetchMixin:
             bs_data=bs_data,
             bs_submitters=bs_submitters,
             bs_smp_ids=bs_smp_ids,
-            psub_to_prjdb=psub_to_prjdb,
-            smp_id_to_samd=smp_id_to_samd,
             dra_lib_meta=dra_lib_meta,
             ncbi_private_accs=ncbi_private_accs  
         )

@@ -79,43 +79,14 @@ def _fetch_biosample_attrs(context, sub, account):
                           share_account_biosamples=True)
 
 
-def _fetch_existing_refs(context, sub):
-    """MB_IR0042 / MB_SR0051 用: 参照 accession が **そもそも内部 DB に在るか**。
-
-    `citable`（引用できるか）とは別物。citable が偽になる理由は「他アカウント」「umbrella」
-    「未採番」「存在しない」の 4 つあり、最後の 1 つだけを切り出すのに実在集合が要る。
-    **account を見ないので `skip_auth` でも取得する。** 取れなければ None のままにして
-    該当ルールをスキップさせる（誤検知を出さない）。
-    """
-    from common.db_manager import DatabaseManager
-    from apps.dra import db_meta
-    from common.magetab import biosample as _bs
-
-    ref_bp = {v.strip() for v in (sub.idf.get("Comment[BioProject]") if sub.idf else []) if v.strip()}
-    cols = _bs.ref_columns(context, default=("Comment[BioSample]", "Characteristics[biosample_accession]"))
-    ref_bs = {s.strip() for s in _bs.referenced_samds(sub, cols) if s.strip()} if sub.sdrf else set()
-    if not ref_bp and not ref_bs:
-        return
-    dm = DatabaseManager()
-    if ref_bp:
-        context.existing_bioprojects = cli_modes.warn_none(
-            "bp_exist", lambda: db_meta.fetch_existing_bioprojects(dm.get_bp_conn(), ref_bp),
-            "metabobank BioProject existence fetch failed")
-    if ref_bs:
-        context.existing_biosamples = cli_modes.warn_none(
-            "bs_exist", lambda: db_meta.fetch_existing_biosamples(dm.get_bs_conn(), ref_bs),
-            "metabobank BioSample existence fetch failed")
-
-
 def _fetch_refs_record_api(context, sub, account):
     """実在（MB_IR0042 / MB_SR0051）と引用可否（MB_IR0040 / 0041）を record API の ID 単位の
-    問い合わせで取る。取れたら True（API が未設定・失敗なら False＝呼び出し側は直接 SQL に戻す）。
+    問い合わせで取る。
 
     account が無い（skip_auth）なら実在だけを取る。citable/check が判定できない他極の ID は
     一覧で補う（`record_api._refine_unjudged`）。BioSample 属性の突合（MB_SR0021-0023）は別。
+    実在は account を見ないので skip_auth でも取る（citable と違い「存在しない」だけを切り出す）。
     """
-    if not record_api.enabled():
-        return False
     from common.magetab import biosample as _bs
     ref_bp = {v.strip().upper() for v in (sub.idf.get("Comment[BioProject]") if sub.idf else []) if v.strip()}
     cols = _bs.ref_columns(context, default=("Comment[BioSample]", "Characteristics[biosample_accession]"))
@@ -124,62 +95,21 @@ def _fetch_refs_record_api(context, sub, account):
         cli_modes.db_checking("record-api", len(ref_bp | ref_bs), "reference")
     acct = account if not context.skip_auth else None
     chk = record_api.check_refs(acct, ref_bp | ref_bs)
-    if chk is None:
-        return False
     context.existing_bioprojects = chk.existing & ref_bp
     context.existing_biosamples = chk.existing & ref_bs
     if chk.citable is not None:
         context.account_bioprojects = chk.citable & ref_bp
         context.account_biosamples = chk.citable & ref_bs
-    return True
 
 
 def _fetch_db_refs(context, sub, account):
-    """DB 依存ルール用の参照情報を context へ。
-
-    実在と引用可否は record API（DDBJ_RECORD_API_URL）を既定にし、取れなければ直接 SQL に戻す。
-    直接 SQL を使わないモード（B-2）では SQL に戻さず、BioSample 属性の突合もスキップする。
+    """DB 依存ルール用の参照情報を context へ。すべて record API で引く
+    （届かなければ record_api.Unavailable で検証を止める。直接 SQL の戻り先は 2027-01-01 に消した）。
     """
-    only = record_api.only()
-    # BioSample 属性（MB_SR0021-0023）。record API を既定にし、only モードでも record API で引く（段 2-3）。
-    # account_biosamples もここで入るが、下の引用可否で上書きする（umbrella 除外・permitted を API 側が解決する）。
+    # BioSample 属性（MB_SR0021-0023）。account_biosamples もここで入るが、下の引用可否で上書きする
+    # （umbrella 除外・permitted を API 側が解決する）。
     _fetch_biosample_attrs(context, sub, account)
-    if _fetch_refs_record_api(context, sub, account) or only:
-        return
-    # 実在判定（MB_IR0042 / MB_SR0051）は account を見ないので skip_auth でも取る。
-    _fetch_existing_refs(context, sub)
-    if not context.skip_auth:
-        _fetch_account_bioprojects(context, sub, account)
-
-
-def _fetch_account_bioprojects(context, sub, account):
-    """MB_IR0040 用: IDF Comment[BioProject] のうち account 所有 ∪ DRA permit の集合を取得。
-
-    record API が使えないときのフォールバック。**API と違い umbrella を除けず、
-    permitted も DRA permit の分しか見られない**（`docs/record-api-migration.md`）。
-    BioSample 側（MB_SR0041 の account_biosamples）は _fetch_biosample_attrs が解決済み。
-    取得に失敗しても None のままにして該当ルールをスキップさせる（他の検証は続行）。
-    """
-    if not account or not sub.idf:
-        return
-    from common.db_manager import DatabaseManager
-    from apps.dra import db_meta
-
-    ref_bp = {v.strip() for v in sub.idf.get("Comment[BioProject]") if v.strip()}
-    if not ref_bp:
-        return
-    cli_modes.db_checking("BioProject DB", len(ref_bp), "project")
-
-    def _fetch():
-        dm = DatabaseManager()
-        try:
-            dra_conn = dm.get_dra_conn()
-        except Exception:
-            dra_conn = None
-        return db_meta.fetch_account_bioprojects(dm.get_bp_conn(), dra_conn, account, ref_bp)
-
-    context.account_bioprojects = cli_modes.warn_none(
-        "bp", _fetch, "metabobank account BioProject fetch failed")
+    _fetch_refs_record_api(context, sub, account)
 
 
 def _write_fixed(sub, out_dir):
@@ -258,12 +188,7 @@ def run(args):
         cli_modes.print_found(1, "file set")   # idf+sdrf = 1 set
     if not context.skip_db:
         cli_modes.reset_db_access_log()
-        try:
-            _fetch_db_refs(context, sub, args.account)
-        finally:
-            # 取得が終わったら必ず接続を返す（gea / ddbj と同方針）。
-            from common.db_manager import DatabaseManager
-            DatabaseManager().close_all()
+        _fetch_db_refs(context, sub, args.account)
     results = pre + Validator(context).run(sub)
 
     now = datetime.datetime.now(_JST)

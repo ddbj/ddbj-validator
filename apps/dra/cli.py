@@ -98,72 +98,41 @@ def _collect_paths(args):
 def _fetch_db_meta(context, submission, account):
     """内部 DB 依存ルール用メタを context へ（DRA_R0004 center / R0009 名 / R0015/16/41/42/43）。
 
-    取得ごとに独立して失敗を吸収する（1 つの DB/接続失敗が他ルール用メタ取得を巻き込まないため）。
+    すべて record API で引く。届かなければ record_api.Unavailable で検証を止める
+    （直接 SQL の戻り先は 2027-01-01 に消した）。
     """
-    from common.db_manager import DatabaseManager
-    from apps.dra import db_meta
-    dm = DatabaseManager()
-
-    def _try(label, fn):
-        return cli_modes.warn_none(label, fn, "dra DB meta fetch failed")
-
     ref_bp = {(o.study_ref or "").strip() for o in submission.experiments + submission.analyses if o.study_ref}
     ref_bs = {(e.sample_ref or "").strip() for e in submission.experiments if e.sample_ref}
     for a in submission.analyses:
         ref_bs.update(s.strip() for s in a.sample_refs)
     ref_drr = {d.strip() for a in submission.analyses for d in a.run_refs if d}
 
-    # 引用可否（R0015 / R0016 / R0041-0043）は record API（DDBJ_RECORD_API_URL）を既定にする。
-    # 所有と ext_permit の解決（PRJDA / PRJNA / SAMN の外部参照許可を含む）は record API が持つ。
-    api_ok = _fetch_citable_record_api(context, account, ref_bp, ref_bs, ref_drr)
-    if record_api.only():
-        # 直接 SQL を使わないモード（B-2）。center name（R0004）と登録済み object 名（R0009）は
-        # record API で取れたときだけ入れる（取れなければ None のまま＝スキップ）。
-        ok, org = record_api.account_organization(account)
-        if ok:
-            context.account_org_name = org
-        names = record_api.account_dra_object_names(account)
-        if names is not record_api._MISSING:
-            context.account_object_names = names
-        return
-    dra_conn = _try("dra_conn", dm.get_dra_conn)
-    # R0004（所属）と R0009（登録済み object 名）も record API を既定にする（2026-12-30）
-    org_ok, org = record_api.account_organization(account) if record_api.enabled() else (False, None)
-    context.account_org_name = org if org_ok else _try(
-        "org", lambda: db_meta.fetch_submitter_center_name(dm.get_submitter_conn(), account))
-    if not api_ok:
-        cli_modes.db_checking("BioProject DB", len(ref_bp), "project")
-        cli_modes.db_checking("BioSample DB", len(ref_bs), "sample")
-        cli_modes.db_checking("DRA DB", len(ref_drr), "DRA Run")
-        context.account_bioprojects = _try("bp", lambda: db_meta.fetch_account_bioprojects(
-            dm.get_bp_conn(), dra_conn, account, ref_bp))
-        context.account_biosamples = _try("bs", lambda: db_meta.fetch_account_biosamples(
-            dm.get_bs_conn(), dra_conn, account, ref_bs))
-        context.account_runs = _try("runs", lambda: db_meta.fetch_account_runs(dra_conn, account, ref_drr))
-    names = record_api.account_dra_object_names(account) if record_api.enabled() else record_api._MISSING
-    context.account_object_names = names if names is not record_api._MISSING else _try(
-        "obj_names", lambda: db_meta.fetch_account_object_names(dra_conn, account))
+    # 引用可否（R0015 / R0016 / R0041-0043）。所有と ext_permit の解決（PRJDA / PRJNA / SAMN の
+    # 外部参照許可を含む）は record API が持つ
+    _fetch_citable_record_api(context, account, ref_bp, ref_bs, ref_drr)
+    # R0004（所属）と R0009（登録済み object 名。一覧が上限で切れたらスキップ）
+    _ok, context.account_org_name = record_api.account_organization(account)
+    names = record_api.account_dra_object_names(account)
+    if names is not record_api._MISSING:
+        context.account_object_names = names
 
 
 def _fetch_citable_record_api(context, account, ref_bp, ref_bs, ref_drr):
-    """参照 BioProject / BioSample / Run のうち account が引用できるもの（record API）。取れたら True。
+    """参照 BioProject / BioSample / Run のうち account が引用できるもの（record API）。
 
     `/api/account/{account}/citable/check?ids=` は渡した ID だけを引くので、一覧の上限で
     切れる（truncated）ことが無い。citable/check が判定できない他極の ID は一覧で補う
-    （`record_api._refine_unjudged`）。API が未設定・失敗なら False（呼び出し側は直接 SQL に戻す）。
+    （`record_api._refine_unjudged`）。account が無ければ何もしない（引用可否のルールは requires_auth）。
     """
-    if not record_api.enabled() or not account:
-        return False
+    if not account:
+        return
     refs = {r.upper() for r in ref_bp | ref_bs | ref_drr if r}
     if refs:
         cli_modes.db_checking("record-api", len(refs), "reference")
     chk = record_api.check_refs(account, refs)
-    if chk is None or chk.citable is None:
-        return False
     context.account_bioprojects = chk.citable & {x.upper() for x in ref_bp}
     context.account_biosamples = chk.citable & {x.upper() for x in ref_bs}
     context.account_runs = chk.citable & {x.upper() for x in ref_drr}
-    return True
 
 
 def run(args):

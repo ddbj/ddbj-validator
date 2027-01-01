@@ -1,7 +1,7 @@
 """GEA_REF0005 の ADF を record API で判定する（2026-12-30）。
 
 `/api/array_design/{ids}?account=` の答えから「その account の登録 ∪ 公開 ∪ 外部」を許す。
-直接 SQL の `apps/gea/db_meta.fetch_array_designs` と同じ判定になることを固定する。
+旧直接 SQL（`fetch_array_designs`。2027-01-01 に消した）と同じ判定になることを固定する。
 
 実行: リポジトリルートで `.venv/bin/python -m pytest tests/unit/test_record_api_array_design.py`
 """
@@ -24,7 +24,6 @@ class _Resp:
 @pytest.fixture
 def api(monkeypatch):
     monkeypatch.setenv(record_api.BASE_URL_ENV, "https://record.example/")
-    monkeypatch.delenv(record_api.ONLY_ENV, raising=False)
     return record_api
 
 
@@ -59,9 +58,10 @@ def test_nothing_to_check_does_not_call_the_api(api, monkeypatch):
     assert api.array_designs_allowed("someone", []) == set()
 
 
-def test_failure_returns_none(api, monkeypatch):
+def test_failure_raises(api, monkeypatch):
     def boom(*a, **k):
         raise OSError("down")
 
     monkeypatch.setattr(record_api.requests, "get", boom)
-    assert api.array_designs_allowed("someone", ["A-GEAD-2"]) is None
+    with pytest.raises(record_api.Unavailable):
+        api.array_designs_allowed("someone", ["A-GEAD-2"])

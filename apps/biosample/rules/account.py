@@ -1,10 +1,10 @@
 """BioProject / account / locus_tag 関連ルール（フェーズ D の実装可能分）。
 
 DB/account 依存ルールは context に事前取得した以下を参照:
-  - authorized_projects / authorized_samds（account 所属。db_auth 経由）
-  - bp_meta（BioProject の project_type/status。fetch_bp_psubs 経由）
-  - psub_to_prjd（PSUB→PRJDB。fetch_prjdb_by_psub 経由）
-共通 DB fetch は common/db_meta（ddbj 実装の re-export）を cli 側で使う。
+  - authorized_projects / authorized_samds（account 所属。record API の citable/check）
+  - bp_meta（BioProject の project_type/status。record_api.bp_psubs）
+  - psub_to_prjd（PSUB→PRJDB。record_api.prjdb_by_psub）
+取得は cli 側（apps/biosample/cli._fetch_account）で行う。
 
 - BS_R0006: BioProject が account に無い（warning）
 - BS_R0129: derived_from(BioSample) が account に無い（warning）

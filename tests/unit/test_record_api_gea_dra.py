@@ -4,7 +4,7 @@
 - 参照 DRR の登録を `/api/dra/run`、登録の全 run を `/api/dra/{DRA}/run`、
 - 引用してよい登録を参照 DRR の `citable/check`（authorized）、
 - DRX の library を `/api/dra/experiment`
-から取り、直接 SQL（`apps/gea/db_meta.fetch_dra_*`）と同じ形で context に入れることを固定する。
+から取り、旧直接 SQL（`fetch_dra_*`。2027-01-01 に消した）と同じ形で context に入れることを固定する。
 
 実行: リポジトリルートで `.venv/bin/python -m pytest tests/unit/test_record_api_gea_dra.py`
 """
@@ -42,7 +42,6 @@ def _sub(rows):
 @pytest.fixture
 def api(monkeypatch):
     monkeypatch.setenv(record_api.BASE_URL_ENV, "https://record.example/")
-    monkeypatch.delenv(record_api.ONLY_ENV, raising=False)
     monkeypatch.setattr(record_api, "dra_runs", lambda drrs: {d: RUNS[d] for d in drrs if d in RUNS})
     monkeypatch.setattr(record_api, "dra_submission_run_rows",
                         lambda subs: [r for r in ROWS if r["dra_submission"] in subs])
@@ -83,17 +82,17 @@ def test_citable_is_none_without_account(api):
     assert gea_cli.dra_links_from_api(None, {"DRR000001"})["citable"] is None
 
 
-def test_api_failure_returns_none(api, monkeypatch):
+def test_truncated_run_list_returns_none(api, monkeypatch):
+    """登録の run 一覧が上限で切れたら連携を組まない（ルールはスキップ）。"""
     monkeypatch.setattr(record_api, "dra_submission_run_rows", lambda subs: None)
     assert gea_cli.dra_links_from_api("acct", {"DRR000001"}) is None
 
 
-def test_fetch_fills_context_and_reports_done(api, monkeypatch):
+def test_fetch_fills_context(api, monkeypatch):
     monkeypatch.setattr(record_api, "dra_experiment_library",
                         lambda drxs: {"DRX000001": {"library_source": "GENOMIC"}})
     ctx = types.SimpleNamespace(skip_auth=False)
-    done = gea_cli._fetch_dra_record_api(ctx, _sub([["DRR000001", "DRX000001"]]), "acct")
-    assert done == {"link": True, "lib": True}
+    gea_cli._fetch_dra_record_api(ctx, _sub([["DRR000001", "DRX000001"]]), "acct")
     assert ctx.dra_experiment_library == {"DRX000001": {"library_source": "GENOMIC"}}
     assert ctx.dra_submission_runs == {"DRR000001", "DRR000002"}
     assert ctx.dra_citable_runs == {"DRR000001", "DRR000002"}
@@ -104,8 +103,7 @@ def test_fetch_without_account_reads_only_library(api, monkeypatch):
     monkeypatch.setattr(record_api, "dra_experiment_library", lambda drxs: {})
     monkeypatch.setattr(record_api, "dra_runs", lambda drrs: pytest.fail("account が無いのに引いた"))
     ctx = types.SimpleNamespace(skip_auth=True)
-    done = gea_cli._fetch_dra_record_api(ctx, _sub([["DRR000001", "DRX000001"]]), None)
-    assert done == {"link": False, "lib": True}
+    gea_cli._fetch_dra_record_api(ctx, _sub([["DRR000001", "DRX000001"]]), None)
     assert ctx.dra_experiment_library == {}
 
 
@@ -121,11 +119,10 @@ def test_library_wrapper_keeps_only_rows_in_table(monkeypatch):
                                  "instrument_model": ""}}
 
 
-def test_submission_type_is_read_in_only_mode(monkeypatch):
-    """only モードでも submission type は record API で引く（引かないと Other になり sequencing 限定ルールが止まる）。"""
+def test_submission_type_is_read_from_record_api(monkeypatch):
+    """submission type は record API で引く（引かないと Other になり sequencing 限定ルールが止まる）。"""
     from apps.gea.context import ValidationContext
     monkeypatch.setenv(record_api.BASE_URL_ENV, "https://record.example/")
-    monkeypatch.setenv(record_api.ONLY_ENV, "1")
     monkeypatch.setattr(record_api, "gea_submission_type", lambda acc: 1)
     idf = Idf()
     idf.fields, idf.field_order = {}, []

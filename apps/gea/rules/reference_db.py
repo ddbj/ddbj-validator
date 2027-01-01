@@ -2,7 +2,7 @@
 
 GEA が参照する BioProject（IDF Comment[BioProject]）/ BioSample（SDRF Comment[BioSample]）/
 Run（SDRF Comment[SRA_RUN]）が、そのアカウントで登録済み（所有 or DRA permit）かを検証する。
-account_bioprojects / account_biosamples / account_runs は CLI で DRA の db_meta を用いて取得
+account_bioprojects / account_biosamples / account_runs は CLI で record API（citable/check）から取得
 （None＝未取得＝skip）。
 """
 import re

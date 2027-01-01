@@ -29,7 +29,6 @@ class _Resp:
 @pytest.fixture
 def api(monkeypatch):
     monkeypatch.setenv(record_api.BASE_URL_ENV, "https://record.example/")
-    monkeypatch.delenv(record_api.ONLY_ENV, raising=False)
     return record_api
 
 
@@ -69,9 +68,10 @@ def test_ltag_prefix_usage_without_prefixes_does_not_ask(api, monkeypatch):
     assert api.biosample_ltag_prefix_usage(["not applicable", "", None]) == {}
 
 
-def test_ltag_prefix_usage_failure_is_none(api, monkeypatch):
+def test_ltag_prefix_usage_failure_raises(api, monkeypatch):
     monkeypatch.setattr(record_api.requests, "post", lambda *a, **k: _Resp({}, status=500))
-    assert api.biosample_ltag_prefix_usage(["ABC"]) is None
+    with pytest.raises(record_api.Unavailable):
+        api.biosample_ltag_prefix_usage(["ABC"])
 
 
 def test_cancelled_samples_have_the_sql_shape(api, monkeypatch):
@@ -102,26 +102,20 @@ def _submission(*prefixes, submission_id="SSUB000003"):
     return types.SimpleNamespace(records=recs, submission_id=submission_id)
 
 
-def test_cli_fills_the_context_from_record_api_without_sql(api, monkeypatch):
+def test_cli_fills_the_context_from_record_api(api, monkeypatch):
     monkeypatch.setattr(record_api, "biosample_ltag_prefix_usage",
                         lambda ps: {p: {"SSUB000001"} for p in ps if p == "ABC"})
     monkeypatch.setattr(record_api, "biosample_cancelled_samples", lambda s: {"Sample 9"})
-
-    def no_sql():
-        pytest.fail("直接 SQL に戻った")
-
-    monkeypatch.setattr("common.db_manager.DatabaseManager", no_sql)
     ctx = ValidationContext()
     bs_cli._fetch_registered_prefixes(ctx, _submission("ABC", "XYZ", "missing"))
     assert ctx.registered_locus_tag_prefixes == {"ABC": {"SSUB000001"}}
     assert ctx.cancelled_samples == {"Sample 9"}
 
 
-def test_cli_in_record_api_only_mode_does_not_fall_back(api, monkeypatch):
-    monkeypatch.setenv(record_api.ONLY_ENV, "1")
-    monkeypatch.setattr(record_api, "biosample_ltag_prefix_usage", lambda ps: None)
+def test_cli_truncated_cancelled_list_leaves_it_empty(api, monkeypatch):
+    """sample 一覧が上限で切れたら cancel 済みは空のまま（R0102 は判定しない）。"""
+    monkeypatch.setattr(record_api, "biosample_ltag_prefix_usage", lambda ps: {})
     monkeypatch.setattr(record_api, "biosample_cancelled_samples", lambda s: None)
-    monkeypatch.setattr("common.db_manager.DatabaseManager", lambda: pytest.fail("直接 SQL に戻った"))
     ctx = ValidationContext()
     bs_cli._fetch_registered_prefixes(ctx, _submission("ABC"))
     assert ctx.registered_locus_tag_prefixes == {}
@@ -164,33 +158,27 @@ def test_account_project_names_have_the_sql_shape_and_add_own_umbrellas(api, mon
                and p["include_description"] == "true" for _, p in seen)
 
 
-def test_account_project_names_truncated_or_failed_is_none(api, monkeypatch):
+def test_account_project_names_truncated_is_none_and_failure_raises(api, monkeypatch):
     monkeypatch.setattr(record_api.requests, "get",
                         lambda *a, **k: _Resp({"results": [], "truncated": True}))
     assert api.account_project_names("acct") is None
     monkeypatch.setattr(record_api.requests, "get", lambda *a, **k: _Resp({}, status=500))
-    assert api.account_project_names("acct") is None
+    with pytest.raises(record_api.Unavailable):
+        api.account_project_names("acct")
 
 
-def test_bp_cli_uses_record_api_for_r0004_without_sql(api, monkeypatch):
+def test_bp_cli_uses_record_api_for_r0004(api, monkeypatch):
     from apps.bioproject import cli as bp_cli
-    from apps.bioproject import db_meta as bp_db_meta
     monkeypatch.setattr(record_api, "account_project_names", lambda a: [("T", "D", "PRJDB1", "PSUB1")])
-    monkeypatch.setattr(bp_db_meta, "fetch_account_project_names",
-                        lambda c, a: pytest.fail("直接 SQL に戻った"))
     ctx = types.SimpleNamespace()
     sub = types.SimpleNamespace(records=[])
     bp_cli._fetch_db_meta(ctx, sub, "acct")
     assert ctx.project_names == [("T", "D", "PRJDB1", "PSUB1")]
 
 
-def test_bp_cli_in_record_api_only_mode_does_not_fall_back(api, monkeypatch):
+def test_bp_cli_truncated_list_skips_r0004(api, monkeypatch):
     from apps.bioproject import cli as bp_cli
-    from apps.bioproject import db_meta as bp_db_meta
-    monkeypatch.setenv(record_api.ONLY_ENV, "1")
     monkeypatch.setattr(record_api, "account_project_names", lambda a: None)
-    monkeypatch.setattr(bp_db_meta, "fetch_account_project_names",
-                        lambda c, a: pytest.fail("直接 SQL に戻った"))
     ctx = types.SimpleNamespace()
     bp_cli._fetch_db_meta(ctx, types.SimpleNamespace(records=[]), "acct")
-    assert ctx.project_names == []
+    assert ctx.project_names is None

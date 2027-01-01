@@ -778,12 +778,6 @@ class ANN0430(BaseRule):
                         if r.startswith("PRJDB"):
                             # record API（`/api/dra/run`）は参照先を PRJDB で返す
                             drr_prjs_set.add(r)
-                        elif r.startswith("PSUB") and r in context.psub_to_prjdb:
-                            # 辞書から "accession" を取得する
-                            prj_data = context.psub_to_prjdb[r]
-                            accession = prj_data.get("accession") if isinstance(prj_data, dict) else prj_data
-                            if accession:
-                                drr_prjs_set.add(accession)
                             
                 if prjs_set and drr_prjs_set and prjs_set != drr_prjs_set:
                     msg = f"{self.description} (DBLINK {', '.join(sorted(prjs_set))}, DRRs reference {', '.join(sorted(drr_prjs_set))})"
@@ -1085,11 +1079,6 @@ class ANN0490(BaseRule):
                         if r.startswith("SAMD"):
                             # record API（`/api/dra/run`）は参照先を SAMD で返す
                             drr_samds_set.add(r)
-                        elif r.isdigit() and r in context.smp_id_to_samd:
-                            samd_info = context.smp_id_to_samd[r]
-                            samd_acc = samd_info.get("accession") if isinstance(samd_info, dict) else samd_info
-                            if samd_acc:
-                                drr_samds_set.add(samd_acc)
                             
                 if samds_set and drr_samds_set and samds_set != drr_samds_set:
                     msg = f"{self.description} (DBLINK {', '.join(sorted(samds_set))}, DRRs reference {', '.join(sorted(drr_samds_set))})"

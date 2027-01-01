@@ -1,13 +1,13 @@
-"""record API を既定の経路にした参照の照会（2026-12-29）。
+"""record API で引く参照の照会（2026-12-29。2027-01-01 から直接 SQL の戻り先は無い）。
 
-`DDBJ_RECORD_API_URL` があれば、引用可否・権限・BioProject（PSUB↔PRJDB / umbrella）・
-BioSample の locus_tag_prefix・submitter を record API で引き、取れなければ直接 SQL に戻す。
+引用可否・権限・BioProject（PSUB↔PRJDB / umbrella）・BioSample の locus_tag_prefix・
+submitter を record API で引き、届かなければ record_api.Unavailable で検証を止める。
 validator が DB の内部規約（ext_permit の ref_name、acc_no のゼロ埋め、status の番号など）を
 知らずに済むようにするため。3 月に BP / BS / DRA が新しいスキーマに移ると直接 SQL は通らなくなる。
 
 固定すること:
 - 直接 SQL と同じ形の dict / set を返す（呼び出し側とルールはそのまま）
-- 取れなければ None（呼び出し側が直接 SQL に戻す）
+- 届かなければ record_api.Unavailable
 - biosample / ddbj の「権限が無い」は authorized（umbrella・status は問わない）で判定する
 
 実行: リポジトリルートで `.venv/bin/python -m pytest tests/unit/test_record_api_default.py`
@@ -33,7 +33,6 @@ class _Resp:
 @pytest.fixture
 def api(monkeypatch):
     monkeypatch.setenv(record_api.BASE_URL_ENV, "https://record.example/")
-    monkeypatch.delenv(record_api.ONLY_ENV, raising=False)
     return record_api
 
 
@@ -73,12 +72,14 @@ def test_umbrella_accessions_skips_withdrawn(api, monkeypatch):
     assert api.umbrella_accessions(["PRJDB1", "PRJDB2", "PSUB000003", "PRJDB4"]) == {"PRJDB1", "PSUB000003"}
 
 
-def test_bioproject_failure_returns_none(api, monkeypatch):
+def test_bioproject_failure_raises(api, monkeypatch):
     def boom(*a, **k):
         raise RuntimeError("down")
     monkeypatch.setattr(api.requests, "get", boom)
-    assert api.bp_psubs(["PRJDB1"]) is None
-    assert api.umbrella_accessions(["PRJDB1"]) is None
+    with pytest.raises(api.Unavailable):
+        api.bp_psubs(["PRJDB1"])
+    with pytest.raises(api.Unavailable):
+        api.umbrella_accessions(["PRJDB1"])
 
 
 def test_ltag_prefixes_chunks_by_30(api, monkeypatch):
@@ -100,6 +101,12 @@ def test_ltag_prefixes_chunks_by_30(api, monkeypatch):
 
 # --- biosample の所属判定 --------------------------------------------------------------
 
+def _bs_submission(bioproject_ids, derived_from=()):
+    recs = [SimpleNamespace(attr=lambda k, v=v: v if k == "bioproject_id" else None) for v in bioproject_ids]
+    recs += [SimpleNamespace(attr=lambda k, v=v: v if k == "derived_from" else None) for v in derived_from]
+    return SimpleNamespace(records=recs)
+
+
 def test_biosample_fetch_account_record_api(api, monkeypatch):
     from apps.biosample import cli
     monkeypatch.setattr(api, "check_refs", lambda a, ids: api.RefCheck(
@@ -109,21 +116,23 @@ def test_biosample_fetch_account_record_api(api, monkeypatch):
                                                                "status_id": 5500}})
     ctx = SimpleNamespace(account="acct", authorized_projects=set(), authorized_samds=set(),
                           psub_to_prjd={}, bp_meta={})
-    ok = cli._fetch_account_record_api(ctx, {"PSUB000001", "PRJDB7", "PRJDB8"}, {"PSUB000001"},
-                                       {"SAMD00000001", "SAMD00000002"})
-    assert ok is True
+    cli._fetch_account(ctx, _bs_submission(["PSUB000001", "PRJDB7", "PRJDB8"],
+                                           ["SAMD00000001,SAMD00000002"]))
     # 所属している PSUB の PRJDB も所属に入る。umbrella の PRJDB7 も「所属」（R0070 が別に報告）
     assert ctx.authorized_projects == {"PSUB000001", "PRJDB1", "PRJDB7"}
     assert ctx.authorized_samds == {"SAMD00000001"}
     assert ctx.bp_meta["PRJDB7"]["project_type"] == "umbrella"
 
 
-def test_biosample_fetch_account_record_api_failure(api, monkeypatch):
+def test_biosample_fetch_account_failure_raises(api, monkeypatch):
     from apps.biosample import cli
-    monkeypatch.setattr(api, "check_refs", lambda a, ids: None)
+
+    def boom(*a, **k):
+        raise ConnectionError("refused")
+    monkeypatch.setattr(api.requests, "get", boom)
     ctx = SimpleNamespace(account="acct", authorized_projects=set(), authorized_samds=set())
-    assert cli._fetch_account_record_api(ctx, {"PRJDB1"}, set(), set()) is False
-    assert ctx.authorized_projects == set()
+    with pytest.raises(api.Unavailable):
+        cli._fetch_account(ctx, _bs_submission(["PRJDB1"]))
 
 
 # --- ddbj の権限確認 ---------------------------------------------------------------
@@ -136,26 +145,18 @@ def test_ddbj_authorized_by_record_api(api, monkeypatch):
     assert got == ({"PRJDB1"}, {"SAMD00000001"}, {"DRR000001"})
 
 
-def test_ddbj_authorized_none_without_api(monkeypatch):
+def test_ddbj_authorized_without_api_raises(monkeypatch):
     from apps.ddbj import fetch
     monkeypatch.delenv(record_api.BASE_URL_ENV, raising=False)
-    assert fetch._authorized_by_record_api("acct", {"PRJDB1"}, set(), set()) is None
-
-
-def test_ddbj_authorized_none_on_failure(api, monkeypatch):
-    from apps.ddbj import fetch
-    monkeypatch.setattr(api, "check_refs", lambda a, ids: None)
-    assert fetch._authorized_by_record_api("acct", {"PRJDB1"}, set(), set()) is None
+    with pytest.raises(record_api.Unavailable):
+        fetch._authorized_by_record_api("acct", {"PRJDB1"}, set(), set())
 
 
 # --- submitter（PSUB / ESUB → account） ------------------------------------------------
 
-def test_bioproject_account_from_psub_api_then_sql(api, monkeypatch):
-    from apps.bioproject import cli, db_meta
-    monkeypatch.setattr(api, "fetch_account", lambda i: None)          # API で見つからない
-    monkeypatch.setattr(db_meta, "fetch_submitter_by_submission", lambda c, p: "fromsql")
-    import common.db_manager as dbm
-    monkeypatch.setattr(dbm, "DatabaseManager", lambda: SimpleNamespace(get_bp_conn=lambda: None))
-    assert cli._account_from_psub("PSUB000001") == "fromsql"
+def test_bioproject_account_from_psub(api, monkeypatch):
+    from apps.bioproject import cli
+    monkeypatch.setattr(api, "fetch_account", lambda i: None)          # 見つからない
+    assert cli._account_from_psub("PSUB000001") is None
     monkeypatch.setattr(api, "fetch_account", lambda i: "alice")
     assert cli._account_from_psub("PSUB000001") == "alice"

@@ -172,12 +172,11 @@ def _fetch_references(context, submission):
         if organisms:
             _fetch_taxonomy(context, organisms, taxids)
 
-    # account/BioProject 取得（内部DB。skip_auth／account 未指定では実行しない）
+    # account/BioProject 取得（record API。skip_auth／account 未指定では実行しない）
     if not context.skip_auth and context.account:
         _fetch_account(context, submission)
 
-    # biosample DB 登録済み locus_tag_prefix と cancel 済み sample（R0091 / R0102）。
-    # record API を既定にし、直接 SQL を使わないモードでも record API で引く（2026-12-31）
+    # biosample DB 登録済み locus_tag_prefix と cancel 済み sample（R0091 / R0102。record API）
     if not context.skip_db:
         _fetch_registered_prefixes(context, submission)
 
@@ -268,8 +267,7 @@ def run(args):
     if not context.account and submission.account:
         context.account = submission.account
     # account を特定できない場合は認証系ルール（requires_auth）をスキップ（誤検出防止。ddbj/dra と同方針）
-    # 所属判定（authorized_*）は record API（無ければ直接 SQL）で引く。どちらも引けないとき
-    # （直接 SQL を使わないモードで record API が失敗）は _fetch_account が skip_auth を立てる。
+    # 所属判定（authorized_*）は record API で引く（_fetch_account）。
     if not context.account:
         context.skip_auth = True
 
@@ -311,136 +309,66 @@ def _fetch_taxonomy(context, organisms, taxids=None):
 
 
 def _fetch_account(context, submission):
-    """account 認証に必要な情報を内部DBから取得（D 群 R0006/0129/0070/0095 用）。
+    """account 認証に必要な情報を record API で取得（D 群 R0006/0129/0070/0095 用）。
 
     最適化: アカウント保有の全アクセッションを取得せず、**submission が参照する
     bioproject_id / derived_from(SAMD) のみ** を対象に所属判定する（大規模アカウントの固定コスト回避）。
-    参照が 1 つも無ければ認証系ルールは何も判定しないため、DB 問い合わせ自体を行わない。
-    """
-    try:
-        import re
-        from common.db_manager import DatabaseManager
-        from common.db_meta import fetch_bp_psubs, fetch_prjdb_by_psub
-        from apps.biosample.db_meta import fetch_authorized_refs, fetch_authorized_bp_submissions
-
-        samd_re = re.compile(r"SAMD\d+", re.IGNORECASE)
-        # submission が参照する bioproject_id（PRJDB/PSUB）と derived_from(SAMD)
-        ref_bps = {r.attr("bioproject_id").strip().upper()
-                   for r in submission.records if r.attr("bioproject_id")}
-        ref_prjdb = {b for b in ref_bps if b.startswith("PRJDB")}
-        ref_psub = {b for b in ref_bps if b.startswith("PSUB")}
-        ref_samds = set()
-        for r in submission.records:
-            v = r.attr("derived_from")
-            if v:
-                ref_samds.update(m.upper() for m in samd_re.findall(v))
-
-        # 参照が無ければ R0006/R0129/R0095 は何も出さない → DB アクセス不要
-        if not ref_bps and not ref_samds:
-            return
-
-        # --- record API（DDBJ_RECORD_API_URL）。所有・ext_permit・PSUB→PRJDB・umbrella の解決を
-        # record API に任せ、validator が DB の内部規約を知らずに済むようにする（2026-12-29）。
-        # 取れなければ直接 SQL に戻す（直接 SQL を使わないモードなら認証系ルールをスキップ）。
-        if _fetch_account_record_api(context, ref_bps, ref_psub, ref_samds):
-            return
-        if record_api.only():
-            context.skip_auth = True
-            return
-
-        cli_modes.db_checking("BioProject DB", len(ref_bps), "project")
-        cli_modes.db_checking("BioSample DB", len(ref_samds), "sample")
-        dm = DatabaseManager()
-        bp_conn = dm.get_bp_conn()
-        bs_conn = dm.get_bs_conn()
-        dra_conn = dm.get_dra_conn()
-
-        # PSUB -> PRJDB 置換候補（R0095）。解決される PRJDB も所属判定対象に含める。
-        if ref_psub:
-            context.psub_to_prjd = fetch_prjdb_by_psub(bp_conn, sorted(ref_psub)) or {}
-            ref_prjdb |= {info["accession"].upper() for info in context.psub_to_prjd.values()
-                          if info.get("accession")}
-
-        # 直接参照された PRJDB の BioProject メタ（R0070 umbrella 判定）
-        direct_prjdb = sorted(b for b in ref_bps if b.startswith("PRJDB"))
-        if direct_prjdb:
-            context.bp_meta = fetch_bp_psubs(bp_conn, direct_prjdb) or {}
-
-        # 参照分のみの所属判定（アカウント保有数に非依存）
-        proj, samd = fetch_authorized_refs(bp_conn, bs_conn, dra_conn, context.account,
-                                           ref_prjdb, ref_samds)
-        context.authorized_projects = proj
-        context.authorized_samds = samd
-        # bioproject_id は PSUB でも書かれ得るため、参照 PSUB の所属も合流（R0006）
-        context.authorized_projects |= fetch_authorized_bp_submissions(
-            bp_conn, dra_conn, context.account, referenced=ref_psub)
-    except Exception as e:
-        print(f"[WARN] account/bioproject fetch failed: {e}", file=sys.stderr)
-
-
-def _fetch_account_record_api(context, ref_bps, ref_psub, ref_samds):
-    """`_fetch_account` の record API 版。全部取れたら True（取れなければ何も書かずに False）。
+    参照が 1 つも無ければ認証系ルールは何も判定しないため、問い合わせ自体を行わない。
 
     - 所属（R0006 / R0129）: `citable/check` の authorized（登録した・外部参照を許可された。
       umbrella や status は問わない。umbrella は R0070 が別に報告する）
     - PSUB → PRJDB（R0095）と umbrella（R0070）: `/api/bioproject/{ids}`
+
+    所有・ext_permit・PSUB→PRJDB・umbrella の解決は record API が持つ（2026-12-29）。
+    届かなければ record_api.Unavailable で検証を止める（直接 SQL の戻り先は 2027-01-01 に消した）。
     """
-    if not record_api.enabled():
-        return False
+    import re
+    samd_re = re.compile(r"SAMD\d+", re.IGNORECASE)
+    # submission が参照する bioproject_id（PRJDB/PSUB）と derived_from(SAMD)
+    ref_bps = {r.attr("bioproject_id").strip().upper()
+               for r in submission.records if r.attr("bioproject_id")}
+    ref_psub = {b for b in ref_bps if b.startswith("PSUB")}
+    ref_samds = set()
+    for r in submission.records:
+        v = r.attr("derived_from")
+        if v:
+            ref_samds.update(m.upper() for m in samd_re.findall(v))
+
+    # 参照が無ければ R0006/R0129/R0095 は何も出さない → 問い合わせ不要
+    if not ref_bps and not ref_samds:
+        return
+
     cli_modes.db_checking("record-api", len(ref_bps | ref_samds), "reference")
     chk = record_api.check_refs(context.account, ref_bps | ref_samds)
-    if chk is None or chk.authorized is None:
-        return False
     psub_to_prjd = record_api.prjdb_by_psub(sorted(ref_psub)) if ref_psub else {}
     direct_prjdb = sorted(b for b in ref_bps if b.startswith("PRJDB"))
     bp_meta = record_api.bp_psubs(direct_prjdb) if direct_prjdb else {}
-    if psub_to_prjd is None or bp_meta is None:
-        return False
     context.authorized_projects = chk.authorized & ref_bps
     context.authorized_samds = chk.authorized & ref_samds
-    # 所属している PSUB の PRJDB も所属に入れる（同じ登録なので。SQL 版と同じ扱い）
+    # 所属している PSUB の PRJDB も所属に入れる（同じ登録なので）
     for psub, info in psub_to_prjd.items():
         if psub.upper() in context.authorized_projects and info.get("accession"):
             context.authorized_projects.add(info["accession"].upper())
     context.psub_to_prjd = psub_to_prjd
     context.bp_meta = bp_meta
-    return True
 
 
 def _fetch_registered_prefixes(context, submission=None):
     """biosample DB 登録済みの locus_tag_prefix と、検証中 submission の cancel 済み sample を
     context に取得（R0091/R0102 用）。
 
-    record API を既定にする（2026-12-31）。R0091 は検証中の submission の prefix だけを一括照会し
-    （DB 全体と突き合わせた結果が返る）、cancel 済み sample は submission の sample 一覧から取る。
-    取れなければ直接 SQL に戻す（直接 SQL を使わないモードでは戻さず空のまま＝重複なし扱い）。
+    R0091 は検証中の submission の prefix だけを一括照会し（DB 全体と突き合わせた結果が返る）、
+    cancel 済み sample は submission の sample 一覧から取る（record API。2026-12-31）。
+    sample 一覧が上限で切れたときだけ cancel 済みを空のままにする。
     """
     from apps.biosample.rules.identifier import _ltp_values
     prefixes = {v.strip() for r in getattr(submission, "records", None) or [] for v in _ltp_values(r)}
     sub_id = getattr(submission, "submission_id", None)
-    if record_api.enabled():
-        cli_modes.db_checking("record-api", len(prefixes), "locus_tag_prefix")
-        usage = record_api.biosample_ltag_prefix_usage(prefixes)
-        cancelled = record_api.biosample_cancelled_samples(sub_id) if sub_id else set()
-        if usage is not None:
-            context.registered_locus_tag_prefixes = usage
-        if cancelled is not None:
-            context.cancelled_samples = cancelled
-        if (usage is not None and cancelled is not None) or record_api.only():
-            return
-    elif record_api.only():
-        return
-    try:
-        from common.db_manager import DatabaseManager
-        from apps.biosample.db_meta import fetch_cancelled_samples, fetch_registered_locus_tag_prefixes
-        cli_modes.db_checking("BioSample DB", 1, "locus_tag_prefix set")
-        bs_conn = DatabaseManager().get_bs_conn()
-        if not context.registered_locus_tag_prefixes:
-            context.registered_locus_tag_prefixes = fetch_registered_locus_tag_prefixes(bs_conn) or {}
-        if sub_id and not context.cancelled_samples:
-            context.cancelled_samples = fetch_cancelled_samples(bs_conn, sub_id) or set()
-    except Exception as e:
-        print(f"[WARN] locus_tag_prefix fetch failed: {e}", file=sys.stderr)
+    cli_modes.db_checking("record-api", len(prefixes), "locus_tag_prefix")
+    context.registered_locus_tag_prefixes = record_api.biosample_ltag_prefix_usage(prefixes)
+    cancelled = record_api.biosample_cancelled_samples(sub_id) if sub_id else set()
+    if cancelled is not None:
+        context.cancelled_samples = cancelled
 
 
 def main():

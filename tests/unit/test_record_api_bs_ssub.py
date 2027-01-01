@@ -2,7 +2,7 @@
 
 `common/record_api.biosample_ssub` が `/api/biosample/samples`（SAMD → SSUB）と
 `/api/biosample/submission/{ssub}/samples`（SSUB の全サンプル）から、直接 SQL の
-`apps/ddbj/db_meta_biosample.fetch_biosample_ssub` と同じ形を組むことを固定する。
+旧直接 SQL の `fetch_biosample_ssub`（2027-01-01 に消した）と同じ形を組むことを固定する。
 
 実行: リポジトリルートで `.venv/bin/python -m pytest tests/unit/test_record_api_bs_ssub.py`
 """
@@ -54,8 +54,10 @@ def test_truncated_returns_none(api, monkeypatch):
     assert record_api.biosample_ssub(["SAMD00000001"]) is None
 
 
-def test_failure_returns_none(api, monkeypatch):
-    monkeypatch.setattr(record_api, "_get_json", lambda *a, **k: record_api._MISSING)
+def test_truncated_submission_returns_none(api, monkeypatch):
+    monkeypatch.setattr(record_api, "_results_by_id", lambda *a, **k: {
+        "SAMD00000001": {"exists": True, "submission_id": "SSUB000001"}})
+    monkeypatch.setattr(record_api, "_get_json", lambda *a, **k: {"results": [], "truncated": True})
     assert record_api.biosample_ssub(["SAMD00000001"]) is None
 
 

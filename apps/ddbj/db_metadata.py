@@ -1,15 +1,10 @@
-import psycopg2
 import re
 import logging
 from common.features import get_features, get_organisms_from_records, get_expected_transl_table  # noqa: F401
 
-# 分割した DB 取得関数を再エクスポート（外部 import 互換のため）
-from apps.ddbj.db_meta_biosample import fetch_biosample_data, fetch_biosample_submitters, fetch_biosample_smp_ids, fetch_samd_by_smp_id
-from common.db_meta_bioproject import fetch_bp_psubs, fetch_prjdb_by_psub  # noqa: F401
-from apps.ddbj.db_meta_dra import fetch_dra_refs, fetch_dra_library_metadata, fetch_drr_status
-from apps.ddbj.db_meta_journal import fetch_valid_journals
+# journal は g-actual を直接引く（BioProject / BioSample / DRA は record API。2027-01-01）
+from apps.ddbj.db_meta_journal import fetch_valid_journals  # noqa: F401
 
-from common.db_manager import execute_in_query
 
 logger = logging.getLogger(__name__)
 

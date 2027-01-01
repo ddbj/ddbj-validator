@@ -194,11 +194,11 @@ def api(monkeypatch):
     return record_api
 
 
-def test_api_disabled_without_env(monkeypatch):
+def test_api_without_env_raises(monkeypatch):
     from common import record_api
     monkeypatch.delenv(record_api.BASE_URL_ENV, raising=False)
-    assert record_api.enabled() is False
-    assert record_api.fetch_citable("acct", "bioproject") is None
+    with pytest.raises(record_api.Unavailable):
+        record_api.fetch_citable("acct", "bioproject")
 
 
 def test_api_returns_citable_ids(api, monkeypatch):
@@ -230,12 +230,13 @@ def test_api_truncated_is_none(api, monkeypatch):
     assert api.fetch_citable("acct", "biosample") is None
 
 
-def test_api_failure_is_none(api, monkeypatch):
-    """API が落ちても validator は止めず、そのルールだけスキップする。"""
+def test_api_failure_raises(api, monkeypatch):
+    """API に届かなければ検証を止める（2026-12-31 決定。参照を見逃したまま通さない）。"""
     def boom(*a, **k):
         raise ConnectionError("refused")
     monkeypatch.setattr(api.requests, "get", boom)
-    assert api.fetch_citable("acct", "bioproject") is None
+    with pytest.raises(api.Unavailable):
+        api.fetch_citable("acct", "bioproject")
 
 
 def test_api_unexpected_shape_is_none(api, monkeypatch):
