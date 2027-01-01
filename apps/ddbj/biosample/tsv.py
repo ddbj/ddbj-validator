@@ -5,7 +5,7 @@ DBLINK の BioSample アクセッション番号から SSUB(submission) 単位�
 ここでは fixed_attributes ＋ package.attributes の定義順をそのまま用いる（順序ロジックは不要）。
 
 このモジュールは DB に依存しない純粋なロジック（リソース読込＋整形）のみを持つ。
-DB 取得は db_meta_biosample.fetch_biosample_ssub、オーケストレーションは orchestrator が担う。
+取得は common/record_api.biosample_ssub、オーケストレーションは orchestrator が担う。
 """
 import json
 from pathlib import Path

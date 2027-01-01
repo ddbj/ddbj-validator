@@ -127,32 +127,3 @@ def test_r0091_ignores_cancelled_samples_in_the_submission():
     assert len(BS_R0091().validate(_sub(rec), ctx)) == 1
     ctx.cancelled_samples = {"S1"}
     assert BS_R0091().validate(_sub(rec), ctx) == []
-
-
-def test_registered_prefix_sql_excludes_cancelled_status():
-    from apps.biosample import db_meta
-    calls = []
-
-    class Cur:
-        def __enter__(self): return self
-        def __exit__(self, *a): return False
-        def execute(self, q, params=None): calls.append((q, params))
-        def fetchall(self): return [("SSUB000001", "ABC"), ("SSUB000001", "S1")]
-
-    conn = SimpleNamespace(cursor=lambda: Cur())
-    db_meta.fetch_registered_locus_tag_prefixes(conn)
-    assert calls[-1][1] == (db_meta.CANCELLED_STATUS_IDS,) and 5700 in db_meta.CANCELLED_STATUS_IDS
-    assert db_meta.fetch_cancelled_samples(conn, "SSUB000001") == {"SSUB000001", "ABC", "S1"}
-    assert calls[-1][1] == ("SSUB000001", db_meta.CANCELLED_STATUS_IDS)
-    assert db_meta.fetch_cancelled_samples(conn, None) == set()
-
-
-def test_cli_fetches_cancelled_samples_for_the_submission(monkeypatch):
-    from apps.biosample import cli, db_meta
-    import common.db_manager as dbm
-    monkeypatch.setattr(dbm.DatabaseManager, "get_bs_conn", lambda self: object())
-    monkeypatch.setattr(db_meta, "fetch_registered_locus_tag_prefixes", lambda c: {"X": {"SSUB1"}})
-    monkeypatch.setattr(db_meta, "fetch_cancelled_samples", lambda c, s: {f"{s}:S1"})
-    ctx = _ctx()
-    cli._fetch_registered_prefixes(ctx, SimpleNamespace(submission_id="SSUB000047"))
-    assert ctx.cancelled_samples == {"SSUB000047:S1"}

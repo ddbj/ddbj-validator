@@ -76,52 +76,29 @@ def _gea_accession(sub, path):
 
 
 def _account_from_gea_accession(egead):
-    """ESUB/E-GEAD から submitter_id（account）を内部 GEA DB(dordb) で解決。失敗時 None。"""
+    """ESUB/E-GEAD から submitter_id（account）を record API（/api/id/{id}/submitter）で解決。無ければ None。"""
     if not egead:
         return None
-    # record API（/api/id/{id}/submitter）を既定にする。取れなければ直接 SQL に戻す
-    # （直接 SQL を使わないモードでは戻さない）。
-    if record_api.enabled():
-        acct = record_api.fetch_account(egead)
-        if acct or record_api.only():
-            return acct
-    elif record_api.only():
-        return None
-    try:
-        from common.db_manager import DatabaseManager
-        from apps.gea import db_meta as gea_db
-        return gea_db.fetch_submitter_by_accession(DatabaseManager().get_gea_conn(), egead)
-    except Exception as e:
-        print(f"[WARN] gea account auto-derivation from {egead} failed: {e}", file=sys.stderr)
-        return None
+    return record_api.fetch_account(egead)
 
 
 def _fetch_db_submission_type(context, sub, gea_accession):
-    """IDF に `Comment[Submission Type]` が無いとき、dordb の数値 submission type から補う。
+    """IDF に `Comment[Submission Type]` が無いとき、登録済みの数値 submission type から補う。
 
-    既存 submission の IDF はこの項目を持たない（移行で付与する）ため、DB の値を判定根拠にする。
+    既存 submission の IDF はこの項目を持たない（移行で付与する）ため、DB の値を判定根拠にする
+    （record API の `/status` の detail.submission_type_id）。
     数値 → CV 値の対応は `definitions.json` の `db_submission_type_map`。
     対応が無い数値（現状 3 / 4）は補わない＝`other` 扱いのままにする。
     """
     if sub is None or not gea_accession:
         return
-    try:
-        if sub.idf and (sub.idf.first("Comment[Submission Type]") or "").strip():
-            return                                   # IDF の値があればそちらが優先
-        # record API（/status の detail.submission_type_id）を既定にする（2026-12-30）
-        num = record_api.gea_submission_type(gea_accession) if record_api.enabled() else record_api._MISSING
-        if num is record_api._MISSING:
-            if record_api.only():
-                return
-            from common.db_manager import DatabaseManager
-            from apps.gea import db_meta as gea_db
-            num = gea_db.fetch_submission_type(DatabaseManager().get_gea_conn(), gea_accession)
-        if num is None:
-            return
-        mapping = (context.definitions or {}).get("db_submission_type_map", {})
-        context.db_submission_type = mapping.get(str(num))
-    except Exception as e:
-        print(f"[WARN] gea submission type fetch from DB failed: {e}", file=sys.stderr)
+    if sub.idf and (sub.idf.first("Comment[Submission Type]") or "").strip():
+        return                                   # IDF の値があればそちらが優先
+    num = record_api.gea_submission_type(gea_accession)
+    if num is None:
+        return
+    mapping = (context.definitions or {}).get("db_submission_type_map", {})
+    context.db_submission_type = mapping.get(str(num))
 
 
 def _fetch_biosample_attrs(context, sub, account):
@@ -135,105 +112,140 @@ def _fetch_biosample_attrs(context, sub, account):
                           warn_prefix="gea BioSample fetch failed", share_account_biosamples=True)
 
 
-def _fetch_account_refs(context, sub, account, refs_done=False):
-    """GEA_REF0002 用: account で登録済みの BioProject/BioSample/Run 集合を取得（DRA db_meta 再利用）。
-
-    参照元: IDF Comment[BioProject] / SDRF Comment[BioSample] / SDRF Comment[SRA_RUN]。
-    取得ごとに独立に失敗を吸収（1 接続失敗が他を巻き込まない）。
-    """
-    from common.db_manager import DatabaseManager
-    from apps.dra import db_meta
-    dm = DatabaseManager()
-
-    def _try(label, fn):
-        return cli_modes.warn_none(label, fn, "gea account ref fetch failed")
-
-    def _sdrf_vals(col):
-        out = set()
-        if sub.sdrf:
-            for i in sub.sdrf.col_indices(col):
-                for row in sub.sdrf.rows:
-                    v = (row[i] if i < len(row) else "").strip()
-                    if v:
-                        out.add(v)
-        return out
-
-    ref_bp = {v.strip() for v in (sub.idf.get("Comment[BioProject]") if sub.idf else []) if v.strip()}
-    ref_bs = _sdrf_vals("Comment[BioSample]")
-    ref_drr = _sdrf_vals("Comment[SRA_RUN]")
-    dra_conn = _try("dra_conn", dm.get_dra_conn)
-    if not refs_done:
-        # record API で取れなかったときだけ直接 SQL で引く（_fetch_refs_record_api）
-        cli_modes.db_checking("BioProject DB", len(ref_bp), "project")
-        cli_modes.db_checking("DRA DB", len(ref_drr), "DRA Run")
-        context.account_bioprojects = _try("bp", lambda: db_meta.fetch_account_bioprojects(dm.get_bp_conn(), dra_conn, account, ref_bp))
-        # account_biosamples は _fetch_biosample_attrs が allowed ゲート用に既に解決済みなら再利用（重複クエリ回避）。
-        if getattr(context, "account_biosamples", None) is None:
-            context.account_biosamples = _try("bs", lambda: db_meta.fetch_account_biosamples(dm.get_bs_conn(), dra_conn, account, ref_bs))
-        context.account_runs = _try("runs", lambda: db_meta.fetch_account_runs(dra_conn, account, ref_drr))
-        # GEA_REF0009 用: 参照 accession が「そもそも DB に在るか」。所有集合と別に引く
-        # （所有集合だけだと「他アカウントのもの」と「存在しない番号」を区別できないため）。
-        context.existing_bioprojects = _try("bp_exist", lambda: db_meta.fetch_existing_bioprojects(dm.get_bp_conn(), ref_bp))
-        context.existing_biosamples = _try("bs_exist", lambda: db_meta.fetch_existing_biosamples(dm.get_bs_conn(), ref_bs))
-        context.existing_runs = _try("run_exist", lambda: db_meta.fetch_existing_runs(dra_conn, ref_drr))
-
-    # GEA 固有 DB メタ（REF0005 ADF / REF0003・0004 DRA linkage）。GEA DB は .env の GEA_DB_NAME から。
-    from apps.gea import db_meta as gea_db
-
-    cli_modes.db_checking("GEA DB", 1, "submission account")
-    gea_conn = _try("gea_conn", dm.get_gea_conn)
-    # ADF（GEA_REF0005）は record API で取れていれば引き直さない（_fetch_adf_record_api）
-    if gea_conn is not None and getattr(context, "array_designs_registered", None) is None:
-        context.array_designs_registered = _try("adf", lambda: gea_db.fetch_array_designs(gea_conn, account))
-    if dra_conn is not None:
-        runs_bs = _try("dra_link", lambda: gea_db.fetch_dra_submission_objects(dra_conn, dm.get_bs_conn(), ref_drr))
-        if runs_bs:
-            context.dra_submission_runs, context.dra_submission_biosamples = runs_bs
-        context.dra_run_triples = _try("dra_triples", lambda: gea_db.fetch_dra_run_triples(dra_conn, ref_drr))
-        # GEA_REF0002 用: 参照 DRA submission から引き写した Run / BioSample / BioProject。
-        # 登録 web の DRA タブで選んだ submission の中身は所有していなくても引用してよい。
-        cit = _try("dra_citable", lambda: gea_db.fetch_citable_dra_objects(
-            dra_conn, dm.get_bs_conn(), dm.get_bp_conn(), account, ref_drr))
-        if cit:
-            (context.dra_citable_runs, context.dra_citable_biosamples,
-             context.dra_citable_bioprojects) = cit
-        # GEA_LC0004 用: 参照 DRX に登録済みの library メタデータ（SDRF と突合する）
-        ref_drx = _sdrf_vals("Comment[SRA_EXPERIMENT]")
-        context.dra_experiment_library = _try(
-            "dra_exp_lib", lambda: gea_db.fetch_dra_experiment_library(dra_conn, ref_drx))
-
-
 def _fetch_adf_record_api(context, sub, account):
     """GEA_REF0005 用: 参照している ADF のうち参照してよいもの（所有 ∪ 公開 ∪ 外部）を record API で取る。
 
-    取れたら context.array_designs_registered に入れて True。record API が未設定・失敗なら False
-    （直接 SQL に戻す。直接 SQL を使わないモードではスキップ）。account が無ければ所有を判定できないので
-    取らない（REF0005 は requires_auth で、そのときはどのみちスキップされる）。
+    account が無ければ所有を判定できないので取らない（REF0005 は requires_auth で、そのときはどのみちスキップされる）。
     """
-    if not record_api.enabled() or not account or context.skip_auth:
-        return False
+    if not account or context.skip_auth:
+        return
     from apps.gea.rules.reference_db import _idf_array_designs
     ads = {a for a in _idf_array_designs(sub) if re.match(r"^A-[A-Z]+-\d+$", a)}
     if ads:
         cli_modes.db_checking("record-api", len(ads), "array design")
-    allowed = record_api.array_designs_allowed(account, ads)
-    if allowed is None:
-        return False
-    context.array_designs_registered = allowed
-    return True
+    context.array_designs_registered = record_api.array_designs_allowed(account, ads)
+
+
+_DRR_RE = re.compile(r"^DRR(\d{6}|[1-9]\d{6,})$")
+
+
+def _samd(v):
+    v = (v or "").strip().upper()
+    return v if v.startswith("SAM") else None
+
+
+def dra_links_from_api(account, ref_drr):
+    """参照 DRR から DRA 連携の値を record API で組む。登録の run 一覧が上限で切れたら None。
+
+    直接 SQL の `fetch_dra_submission_objects`（REF0003 / 0004）・`fetch_dra_run_triples`（REF0008）・
+    `fetch_citable_dra_objects`（REF0002 の引き写し）の代わり。返すのは
+    `{"runs", "biosamples", "triples", "citable"}`。`citable` は account が無い・許可が引けないとき None。
+
+    - 参照 DRR の登録は `/api/dra/run?ids=` の `dra_submission`、登録の全 run は `/api/dra/{DRA}/run`
+      （最新の grp の生きている run。SQL の alias 前方一致・`is_delete` 除外と同じ集合）
+    - BioSample は Experiment XML の `SAMPLE_DESCRIPTOR@accession`。SAM で始まらない（旧登録の DRS）は
+      SQL と同じく None（＝突合しない）
+    - 引用してよい登録は、参照 DRR の `citable/check` の authorized（所有 ∪ 外部参照許可）から。
+      SQL の「alias が `{account}-` で始まる」は別 account（`ryuga` と `ryuga-sugiyama`）を取り違えるが、こちらは取り違えない
+    """
+    # 形式の崩れた DRR（桁不足など）は record API が 400 を返し、同じ問い合わせの他の DRR まで巻き込むので外す
+    ref = {d for d in (str(x).strip().upper() for x in ref_drr or ()) if _DRR_RE.match(d)}
+    runs = record_api.dra_runs(ref)
+    subs = {x["dra_submission"].strip().upper() for x in runs.values() if x.get("dra_submission")}
+    rows = record_api.dra_submission_run_rows(subs)
+    if rows is None:
+        return None
+    triples = {}
+    for drr, x in runs.items():
+        drx = (x.get("experiment") or "").strip().upper()
+        if not x.get("in_table") or not drx:
+            continue
+        triples[drr.strip().upper()] = {"drx": drx, "biosample": _samd(x.get("biosample")),
+                                        "bioproject": (x.get("bioproject") or "").strip().upper() or None}
+
+    def _collect(rs):
+        r_runs = {r["run"].strip().upper() for r in rs if r.get("run")}
+        r_bs = {s for s in (_samd(r.get("biosample")) for r in rs) if s}
+        r_bp = {b for b in ((r.get("bioproject") or "").strip().upper() for r in rs) if b.startswith("PRJ")}
+        return r_runs, r_bs, r_bp
+
+    all_runs, all_bs, _bp = _collect(rows)
+    citable = None
+    if account and ref:
+        # 引用してよい登録 = 参照 DRR が account の所有か外部参照許可のもの（citable/check の authorized）。
+        # account の全登録を一覧で引くと大きい account（ngdc は 4,755 登録）で 30 秒を超えるので、ID 単位で聞く。
+        # authorized は status を見ない（SQL も見ない）。DRA の許可は登録単位なので、参照 DRR の 1 つが
+        # authorized ならその登録全体が引用してよい
+        chk = record_api.check_refs(account, ref)
+        ok = {runs[d]["dra_submission"].strip().upper() for d in ref & chk.authorized
+              if d in runs and runs[d].get("dra_submission")}
+        citable = _collect([r for r in rows if (r.get("dra_submission") or "").strip().upper() in ok])
+    elif account:
+        citable = (set(), set(), set())
+    return {"runs": all_runs, "biosamples": all_bs, "triples": triples, "citable": citable}
+
+
+def _fetch_dra_record_api(context, sub, account):
+    """DRA 連携（GEA_REF0002 の引き写し・REF0003 / 0004 / 0008・LC0004）を record API で取る。
+
+    REF0003 / 0004 / 0008 / 0002 は requires_auth なので account が無ければ連携は引かない。
+    LC0004 は account を見ないので常に引く。登録の run 一覧が上限で切れたら連携は入れない（スキップ）。
+    """
+    if not sub.sdrf:
+        return
+
+    def _vals(col):
+        out = set()
+        for i in sub.sdrf.col_indices(col):
+            for row in sub.sdrf.rows:
+                v = (row[i] if i < len(row) else "").strip().upper()
+                if v:
+                    out.add(v)
+        return out
+
+    ref_drx = {v for v in _vals("Comment[SRA_EXPERIMENT]") if v.startswith("DRX")}
+    if ref_drx:
+        cli_modes.db_checking("record-api", len(ref_drx), "DRA Experiment")
+    context.dra_experiment_library = record_api.dra_experiment_library(ref_drx)
+    if not account or context.skip_auth:
+        return
+    ref_drr = {v for v in _vals("Comment[SRA_RUN]") if v.startswith("DRR")}
+    links = dra_links_from_api(account, ref_drr)
+    if links is None:
+        return
+    if links["runs"]:
+        context.dra_submission_runs = links["runs"]
+        context.dra_submission_biosamples = links["biosamples"]
+    context.dra_run_triples = links["triples"]
+    if links["citable"] is not None:
+        (context.dra_citable_runs, context.dra_citable_biosamples,
+         context.dra_citable_bioprojects) = links["citable"]
+
+
+def fetch_db_refs(context, sub, account, gea_accession):
+    """内部 DB 依存ルール用の参照情報を record API で context へ（CLI と DB モード E2E の共通経路）。
+
+    届かなければ record_api.Unavailable で検証を止める（直接 SQL の戻り先は 2027-01-01 に消した）。
+    """
+    # IDF に無ければ登録済みの submission type（引かないと Other 扱いになり、sequencing 限定の
+    # REF0003 / 0004 / 0008・LC0004 が働かない）
+    _fetch_db_submission_type(context, sub, gea_accession)
+    # BS 突合（requires_rdb）。account_biosamples もここで入るが、下の引用可否で上書きする
+    _fetch_biosample_attrs(context, sub, account)
+    _fetch_refs_record_api(context, sub, account)   # 実在（REF0009）と引用可否（REF0002）
+    _fetch_adf_record_api(context, sub, account)    # GEA_REF0005（ADF）
+    _fetch_dra_record_api(context, sub, account)    # DRA 連携（段 2-4）
 
 
 def _fetch_refs_record_api(context, sub, account):
     """参照 BioProject / BioSample / Run の実在（GEA_REF0009）と引用可否（GEA_REF0002）を
-    record API の ID 単位の問い合わせで取る。取れたら True（未設定・失敗なら False＝直接 SQL に戻す）。
+    record API の ID 単位の問い合わせで取る。
 
     account が無い（skip_auth）なら実在だけを取る。citable/check が判定できない他極の ID は
-    一覧で補う。直接 SQL を使わないモードでは、record API で引かないもの（BioSample 属性の突合
-    GEA_BS*、DRA submission との対応 GEA_REF0003 / 0004、DRX の library 突合 GEA_LC0004）は
-    None のまま＝スキップ。ADF（GEA_REF0005）は _fetch_adf_record_api で取る。
+    一覧で補う。ADF（GEA_REF0005）は _fetch_adf_record_api、DRA 連携（GEA_REF0003 / 0004 / 0008・
+    LC0004、REF0002 の引き写し）は _fetch_dra_record_api、BioSample 属性の突合（GEA_BS*）は
+    _fetch_biosample_attrs で取る。
     """
-    if not record_api.enabled():
-        return False
     def _sdrf_vals(col):
         out = set()
         if sub.sdrf:
@@ -252,8 +264,6 @@ def _fetch_refs_record_api(context, sub, account):
         cli_modes.db_checking("record-api", len(refs), "reference")
     acct = account if not context.skip_auth else None
     chk = record_api.check_refs(acct, refs)
-    if chk is None:
-        return False
     context.existing_bioprojects = chk.existing & ref_bp
     context.existing_biosamples = chk.existing & ref_bs
     context.existing_runs = chk.existing & ref_drr
@@ -261,7 +271,6 @@ def _fetch_refs_record_api(context, sub, account):
         context.account_bioprojects = chk.citable & ref_bp
         context.account_biosamples = chk.citable & ref_bs
         context.account_runs = chk.citable & ref_drr
-    return True
 
 
 def _write_fixed(sub, out_dir, results, context):
@@ -343,21 +352,7 @@ def run(args):
         cli_modes.print_found(1, "file set")   # idf+sdrf = 1 set
     if not context.skip_db:
         cli_modes.reset_db_access_log()
-        try:
-            only = record_api.only()
-            if not only:
-                _fetch_db_submission_type(context, sub, gea_accession)   # IDF に無ければ DB の submission type
-                _fetch_biosample_attrs(context, sub, account)            # BS 突合（requires_rdb）
-            # 実在と引用可否は record API を既定にする（BS 突合の account_biosamples を上書きする）
-            refs_done = _fetch_refs_record_api(context, sub, account)
-            _fetch_adf_record_api(context, sub, account)                # GEA_REF0005（ADF）
-            if not only and not context.skip_auth:                      # 認証系 REF は auth 有効時のみ
-                _fetch_account_refs(context, sub, account, refs_done=refs_done)
-        finally:
-            # 取得が終わったら必ず接続を返す。ルールは context に積んだ値しか見ないので
-            # ここで閉じてよい。閉じないと 1 プロセスで複数回検証したとき接続が溜まる（ddbj と同方針）。
-            from common.db_manager import DatabaseManager
-            DatabaseManager().close_all()
+        fetch_db_refs(context, sub, account, gea_accession)
     results = pre + Validator(context).run(sub)
 
     now = datetime.datetime.now(_JST)

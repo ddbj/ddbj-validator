@@ -123,15 +123,6 @@ def _resolve_modes(args):
     if args.skip_ncbi:
         skip_ncbi = True
 
-    # 直接 SQL を使わないモード（DDBJ_RECORD_API_ONLY）。ddbj の DB 参照（BioSample / BioProject /
-    # DRA / journal / 権限）は record API に移していないので、-n と同じく内部 DB を使わない
-    # （Taxonomy は NCBI API）。新システムの DB を向く環境で現行 DB を引くと結果が食い違うため。
-    from common import record_api
-    if record_api.only() and not skip_db:
-        print("[WARN] DDBJ_RECORD_API_ONLY is set. The internal DB is not used "
-              "(same as -n/--ncbi-api).", file=sys.stderr)
-        skip_db = True
-
     # Online mode で認証オフ
     if args.skip_auth:
         print("\n[ INFO ]\nSkipping authentication-dependent rules. This option is not intended for local mode.\n", file=sys.stderr)

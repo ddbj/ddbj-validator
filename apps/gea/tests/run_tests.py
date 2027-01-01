@@ -158,16 +158,23 @@ def _migrate_sdrf_header(sdrf_text):
     return "\t".join(cells) + sep + rest
 
 
+def _gea_record(key):
+    """登録済み Experiment の IDF / SDRF テキスト（record API の `/api/id/{ESUB}/record`）。"""
+    from common import record_api
+    res = record_api._results_by_id(lambda c: f"/api/id/{c[0]}/record", [key], label="gea record")
+    items = (res.get(key.upper()) or {}).get("items") or []
+    by_type = {str(i.get("metadata_type")): i.get("content") for i in items if isinstance(i, dict)}
+    return by_type.get("1"), by_type.get("2")
+
+
 def _db_fired(key, account):
-    """key が ESUB… は dordb から取得、それ以外は DATA/<key>.idf.txt/.sdrf.txt（crafted fixture）を DB モード検証。
+    """key が ESUB… は登録済みの IDF/SDRF を record API から、それ以外は DATA/<key>.idf.txt/.sdrf.txt
+    （crafted fixture）を DB モード検証。CLI と同じ経路（apps.gea.cli.fetch_db_refs）で参照を引く。
     「DB 依存ルール ∪ error 級」の発火 rule_id を返す。"""
     import tempfile
-    from common.db_manager import DatabaseManager
-    from apps.gea import db_meta
-    from apps.gea.cli import _fetch_account_refs, _fetch_biosample_attrs, _fetch_db_submission_type
+    from apps.gea.cli import fetch_db_refs
     if key.startswith("ESUB"):
-        gc = DatabaseManager().get_gea_conn()
-        idf, sdrf = db_meta.fetch_experiment_metadata(gc, key)
+        idf, sdrf = _gea_record(key)
         td = Path(tempfile.mkdtemp())
         ip, sp = td / f"{key}.idf.txt", td / f"{key}.sdrf.txt"
         ip.write_text(idf or "", encoding="utf-8")
@@ -178,9 +185,7 @@ def _db_fired(key, account):
     ctx = ValidationContext(account=account, skip_db=False, skip_ncbi=False, skip_auth=False)
     # dordb の既存 submission は IDF に Comment[Submission Type] を持たない（移行で付与する項目）。
     # CLI と同じ経路で DB の数値 submission type から補う（type 限定ルールを走らせるため）。
-    _fetch_db_submission_type(ctx, sub, key if key.startswith("ESUB") else None)
-    _fetch_biosample_attrs(ctx, sub, account)
-    _fetch_account_refs(ctx, sub, account)
+    fetch_db_refs(ctx, sub, account, key if key.startswith("ESUB") else None)
     results = list(pre) + Validator(ctx).run(sub)
     db_ids = _db_rule_ids()
     return {r["rule_id"] for r in results if r["rule_id"] in db_ids or r.get("level") == "error"}

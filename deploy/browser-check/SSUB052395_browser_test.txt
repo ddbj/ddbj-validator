@@ -1,0 +1,29 @@
+*sample_name	*sample_title	description	*organism	taxonomy_id	bioproject_id	*collection_date	*geo_loc_name	strain	age	antibody	biological_replicate	biomaterial_provider	breed	cell_line	cell_type	cultivar	culture_collection	dev_stage	disease	disease_stage	ecotype	genetic_modification	genotype	growth_protocol	infection	isolate	isolation_source	karyotype	lat_lon	passage_history	phenotype	sample_type	sex	specimen_voucher	stress	temp	time	tissue	treatment
+bt01_valid	valid baseline		Homo sapiens	9606		2000-01-01	Japan		30		1																												
+bt02_organism_typo	organism typo		Homo sapien			2000-01-01	Japan		30		2																												
+bt03_organism_taxid_mismatch	organism and taxonomy_id mismatch		Homo sapiens	3702		2000-01-01	Japan		30		3																												
+bt04_genus_only	genus level organism		Escherichia	561		2000-01-01	Japan		30		4																												
+bt05_future_date	future collection_date		Homo sapiens	9606		2099-01-01	Japan		30		5																												
+bt06_bad_date	invalid collection_date		Homo sapiens	9606		2020/13/45	Japan		30		6																												
+bt07_bad_country	country not in CV		Homo sapiens	9606		2000-01-01	Japn		30		7																												
+bt08_bad_latlon	invalid lat_lon		Homo sapiens	9606		2000-01-01	Japan		30		8																		35.1 139.2										
+bt09_latlon_country_conflict	lat_lon contradicts geo_loc_name		Homo sapiens	9606		2000-01-01	France		30		9																		35.68 N 139.76 E										
+bt10_bad_bioproject	invalid BioProject accession		Homo sapiens	9606	PRJDB	2000-01-01	Japan		30		10																												
+bt12_bad_sex	sex not appropriate		Homo sapiens	9606		2000-01-01	Japan		30		11																						unknownsex						
+bt13_bad_culture_collection	culture_collection format		Homo sapiens	9606		2000-01-01	Japan		30		12						NBRC1																						
+bt14_unknown_institution	culture_collection institution not registered		Homo sapiens	9606		2000-01-01	Japan		30		13						ZZZZQ:12345																						
+bt15_voucher_on_bacteria	specimen_voucher for bacteria		Escherichia coli	562		2000-01-01	Japan		30		14																							UAM:Mamm:52179					
+bt16_invalid_missing	invalid missing value in age		Homo sapiens	9606		2000-01-01	Japan		NA		15																												
+bt17_missing_optional	missing value for optional attribute		Homo sapiens	9606		2000-01-01	Japan		30		16																											missing	
+bt18_html	HTML markup	<b>bold</b> description	Homo sapiens	9606		2000-01-01	Japan		30		17																												
+bt19_non_ascii	non ascii character	café sample	Homo sapiens	9606		2000-01-01	Japan		30		18																												
+bt20_value_equals_name	value same as attribute name		Homo sapiens	9606		2000-01-01	Japan		30		19																											tissue	
+bt21_mandatory_missing	mandatory attribute empty		Homo sapiens	9606			Japan		30		20																												
+bt22_dup_name	duplicated sample name 1		Homo sapiens	9606		2000-01-01	Japan		30		21																						male						
+bt22_dup_name	duplicated sample name 2		Homo sapiens	9606		2000-01-01	Japan		30		22																						female						
+bt24_dup_title_a	duplicated title		Homo sapiens	9606		2000-01-01	Japan		31		23																												
+bt24_dup_title_b	duplicated title		Homo sapiens	9606		2000-01-01	Japan		32		24																												
+bt26_identical_a	identical attributes		Homo sapiens	9606		2000-01-01	Japan		40		1																												
+bt26_identical_b	identical attributes 2		Homo sapiens	9606		2000-01-01	Japan		40		1																												
+bt28_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	too long sample name		Homo sapiens	9606		2000-01-01	Japan		28		27																												
+bt29_geo_format	geo_loc_name format		Homo sapiens	9606		2000-01-01	Japan Tokyo		30		28																												

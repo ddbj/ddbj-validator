@@ -2,26 +2,22 @@
 
 <https://record.ddbj.nig.ac.jp>（OpenAPI は `/docs`）。
 
-**`DDBJ_RECORD_API_URL` が設定されているときだけ使う。** 未設定なら呼び出し側は
-従来どおり内部 DB を直接引く。API 側の障害で validator 全体が止まらないよう、
-失敗は例外にせず `None`（＝そのルールをスキップ）で返す。
+**内部 DB の参照（BioProject / BioSample / DRA / GEA / submitter）はすべて record API で引く**
+（2027-01-01。直接 SQL の戻り先と `DDBJ_RECORD_API_ONLY` は消した）。直接 SQL で引くのは
+taxonomy と journal（g-actual）だけ（`common.db_manager`）。
 
-いま使っているのは「account が引用できる ID の一覧」（`fetch_citable`）と、
-**直接 SQL を使わないモード**（`DDBJ_RECORD_API_ONLY`、下記）用の ID 単位の実在・引用可否
-（`resolve_refs`）。直 SQL との違いは:
+**record API に届かなければ検証を失敗にする**（2026-12-31 決定）。URL（`DDBJ_RECORD_API_URL`）が
+未設定・接続できない・5xx などは `Unavailable` を投げ、各 CLI がレポートを出さずに終了する。
+参照を引けないまま検証を通すと、存在しない・引用できない参照を見逃すため。
 
-- **`permitted`（他人の登録で外部参照を許可されたもの）を含む**
-- **umbrella の BioProject を除く**（umbrella は直接データに紐づけられないので引用できない）
-- accession 未発行のものを含まない
+`None`（関数によっては `_MISSING`）を返すのは **「応答はあったが判定できない」**ときだけ
+（一覧が上限で切れた＝巨大な account など）。そのルールはスキップする（誤検知にしない）。
 
-**`DDBJ_RECORD_API_ONLY=1`（B-2、2026-12-29）。** 参照系の直接 SQL を使わず、record API で
-引けるもの（参照 accession の実在と、account が引用できるか）だけを判定し、引けないもの
-（BioSample 属性の突合・ADF・DRA の組・submitter 等）はスキップする。新システムの DB
-（Django 形式の新スキーマ）を向く validator（ddbj-apps dev 用の for-apps-dev）のためのモード。
-現行スキーマ前提の直接 SQL はそこでは通らない。業務 DB（bp / bs / dra / gea / submitter）への接続は
-`common.db_manager` が拒否する。taxonomy DB は新システムと無関係の参照データなので許す。
+形式の崩れた ID（ゼロ埋めの桁不足など）は record API が 400 で断るので、その ID だけ
+「存在しない」として扱う（`_results_by_id`。直接 SQL で引いて見つからないのと同じ）。
 """
 import logging
+import re
 import os
 
 import requests
@@ -29,7 +25,6 @@ import requests
 logger = logging.getLogger(__name__)
 
 BASE_URL_ENV = "DDBJ_RECORD_API_URL"
-ONLY_ENV = "DDBJ_RECORD_API_ONLY"
 
 # 一覧の取得上限。API 側の最大は 100,000。これを超える account では引用可否を
 # 判定できないので、部分的な一覧で「引用不可」と言わずにスキップする（§fetch_citable）。
@@ -43,16 +38,25 @@ def base_url():
     return v.rstrip("/") or None
 
 
-def enabled():
-    return base_url() is not None
+class Unavailable(BaseException):
+    """record API に届かない（URL 未設定・接続できない・想定外の応答）。検証を失敗にする。
 
-
-def only():
-    """直接 SQL を使わないモード（`DDBJ_RECORD_API_ONLY`）か。
-
-    URL が未設定でも真になりうる（そのときは record API も引けないので、参照系は全部スキップ）。
+    **`BaseException` から派生させている。** 参照の取得は各所で `except Exception` に包まれて
+    いて（1 つの取得の失敗が他を巻き込まないように、と書かれた名残）、`Exception` だと
+    握りつぶされて「何も引けないまま検証が通る」になる。各 CLI の入口だけがこれを受ける。
     """
-    return os.environ.get(ONLY_ENV, "").strip().lower() not in ("", "0", "false", "no")
+
+
+def require_url():
+    """base URL。未設定なら Unavailable。"""
+    url = base_url()
+    if not url:
+        raise Unavailable(f"{BASE_URL_ENV} is not set")
+    return url
+
+
+def _fail(label, e):
+    raise Unavailable(f"could not read {label} from record API ({base_url()}): {e}") from None
 
 
 # ID 単位の問い合わせ 1 回あたりの件数（URL 長を抑える）
@@ -65,27 +69,54 @@ def _chunks(ids, size=_CHUNK):
         yield ids[i:i + size]
 
 
+def _invalid_id(r):
+    """400 の応答が「ID の形式が崩れている」ものか。"""
+    if r.status_code != 400:
+        return False
+    try:
+        return (r.json().get("detail") or {}).get("error") == "invalid_id"
+    except Exception:
+        return False
+
+
+def _invalid_result(id_):
+    """形式の崩れた ID の結果。存在しないものとして扱う（直接 SQL で見つからないのと同じ）。"""
+    return {"id": id_, "id_type": "invalid", "exists": False, "citable": False,
+            "reason": "invalid ID format"}
+
+
 def _results_by_id(path_fn, ids, params=None, label="id", chunk_size=None):
     """ID 群を _CHUNK 件（chunk_size があればその件数）ずつ問い合わせ、{大文字 ID: 結果 dict} を返す。
-    1 回でも失敗したら None。"""
-    url = base_url()
-    if not url:
-        return None
+
+    届かなければ Unavailable。**形式の崩れた ID が 1 つでも混ざると record API は問い合わせ全体を
+    400 で断る**ので、そのときは 1 件ずつ引き直し、断られた ID は `_invalid_result` にする。
+    """
+    url = require_url()
     out = {}
+
+    def _get(chunk):
+        r = requests.get(f"{url}{path_fn(chunk)}", params=params(chunk) if callable(params) else params,
+                         timeout=_TIMEOUT)
+        if _invalid_id(r):
+            if len(chunk) == 1:
+                out[str(chunk[0]).strip().upper()] = _invalid_result(str(chunk[0]).strip().upper())
+                return
+            for one in chunk:
+                _get([one])
+            return
+        r.raise_for_status()
+        results = r.json().get("results")
+        if not isinstance(results, list):
+            raise ValueError("results is not a list")
+        for x in results:
+            if isinstance(x, dict) and x.get("id"):
+                out[str(x["id"]).strip().upper()] = x
+
     try:
         for chunk in _chunks(ids, chunk_size or _CHUNK):
-            r = requests.get(f"{url}{path_fn(chunk)}", params=params(chunk) if callable(params) else params,
-                             timeout=_TIMEOUT)
-            r.raise_for_status()
-            results = r.json().get("results")
-            if not isinstance(results, list):
-                raise ValueError("results が list ではない")
-            for x in results:
-                if isinstance(x, dict) and x.get("id"):
-                    out[str(x["id"]).strip().upper()] = x
+            _get(chunk)
     except Exception as e:
-        logger.warning("record-api %s の取得に失敗しました（このルールはスキップします）: %s", label, e)
-        return None
+        _fail(label, e)
     return out
 
 
@@ -130,7 +161,7 @@ def _is_authorized(x):
 
 
 def check_refs(account, ids):
-    """参照 ID 群を record API で照会する。取れなければ None（呼び出し側は SQL へ戻すかスキップ）。
+    """参照 ID 群を record API で照会する（届かなければ Unavailable）。
 
     - account があれば `/api/account/{account}/citable/check?ids=`（実在・引用可否・権限を 1 回で。
       PSUB も受ける。アカウントの規模に依らない）、無ければ `/api/id/{ids}`（実在のみ）
@@ -147,8 +178,6 @@ def check_refs(account, ids):
                              params=lambda c: {"ids": ",".join(c)}, label="citable/check")
     else:
         res = _results_by_id(lambda c: "/api/id/" + ",".join(c), ids, label="id")
-    if res is None:
-        return None
     existing, citable, authorized = set(), set(), set()
     for i in ids:
         x = res.get(i)
@@ -177,7 +206,7 @@ def _refine_umbrella(account, ids, res, authorized):
     citable/check は umbrella の判定を所有の確認より先にするので、他人の umbrella でも自分の
     umbrella でも同じ reason（umbrella）が返り、所有が分からない（2026-12-29、ddbj E2E の
     ANN0422_6 で発覚）。`/api/account/{a}/bioproject?scope=umbrella` は「親に選べる umbrella」
-    ＝ own ∪ permitted を返すので、それに入っていなければ権限が無い。一覧が取れなければ
+    ＝ own ∪ permitted を返すので、それに入っていなければ権限が無い。一覧が上限で切れたら
     権限ありのまま（誤検知にしない）。
     """
     umb = [i for i in ids if "umbrella" in str((res.get(i) or {}).get("reason") or "").lower()]
@@ -202,8 +231,8 @@ def _refine_unjudged(account, ids, res, citable, authorized):
 
     citable/check は PRJDB / PSUB / SAMD / DRR（record API によっては PRJDA）しか判定しない。
     判定できない ID を「引用可」のまま通すと、外部参照の許可が無い他極の ID を見逃す
-    （一覧を使っていた 2026-12 までの DRA / MetaboBank は見ていた）。一覧が取れない
-    （失敗・上限で切れた）ときは、判定できないまま（引用可）にする。
+    （一覧を使っていた 2026-12 までの DRA / MetaboBank は見ていた）。一覧が上限で
+    切れたときは、判定できないまま（引用可）にする。
     """
     unjudged = [i for i in ids if not _judged(res.get(i))]
     for prefix, id_type in _UNJUDGED_LIST:
@@ -220,18 +249,16 @@ def _refine_unjudged(account, ids, res, citable, authorized):
 
 
 def resolve_refs(account, ids):
-    """参照 ID 群の (実在集合, 引用可能集合) を返す（どちらも大文字）。取れなければ (None, None)。
+    """参照 ID 群の (実在集合, 引用可能集合) を返す（どちらも大文字）。
 
     `check_refs` の薄いラッパ（account 無しなら引用可能集合は None）。
     """
     r = check_refs(account, ids)
-    if r is None:
-        return None, None
     return r.existing, r.citable
 
 
 def fetch_account(id_):
-    """submission / accession の登録 account（submitter_id）。取れなければ None。
+    """submission / accession の登録 account（submitter_id）。無ければ None。
 
     `/api/id/{id}/submitter` の `account`。GEA の ESUB / E-GEAD から account を導くのに使う
     （直接 SQL の `fetch_submitter_by_accession` の代わり）。
@@ -246,25 +273,19 @@ def fetch_account(id_):
 
 
 def fetch_citable(account, id_type, scope="citable"):
-    """account が引用できる ID の集合（大文字）を返す。判定できなければ None。
+    """account が引用できる ID の集合（大文字）を返す。上限で切れて判定できなければ None。
 
     `id_type` は API の path 名（`bioproject` / `biosample` / `dra_run` / `gea`）。
 
     **None を返すのは「引用不可と断定できない」場合**で、呼び出し側はルールごとスキップする:
-      - API が未設定 / 応答しない / 想定外の形
       - **一覧が上限で切れた（`truncated`）** … 部分的な一覧で「引用不可」と言うと
         誤検知になる。account が巨大なケース（実例: `ngdc` は SAMD 846,545 件）で起きる
     """
-    url = base_url()
-    if not url or not account:
+    if not account:
         return None
-    try:
-        r = requests.get(f"{url}/api/account/{account}/{id_type}",
-                         params={"scope": scope, "limit": _LIMIT}, timeout=_TIMEOUT)
-        r.raise_for_status()
-        data = r.json()
-    except Exception as e:
-        logger.warning("record-api %s の取得に失敗しました（このルールはスキップします）: %s", id_type, e)
+    data = _get_json(f"/api/account/{account}/{id_type}", params={"scope": scope, "limit": _LIMIT},
+                     label=f"{id_type} list")
+    if data is None:
         return None
     if data.get("truncated"):
         logger.warning("record-api %s の一覧が上限で切れました（account=%s, %s）。"
@@ -283,7 +304,7 @@ def fetch_citable(account, id_type, scope="citable"):
 # ---------------------------------------------------------------------------
 
 def fetch_bioprojects(ids):
-    """{大文字 ID: `/api/bioproject` の結果 dict}。取れなければ None。
+    """{大文字 ID: `/api/bioproject` の結果 dict}。届かなければ Unavailable。
 
     結果には submission_id / accession / project_type / is_umbrella / status_id / submitter_id /
     title が入る。実在しない ID も `exists: false` で入る。
@@ -295,7 +316,7 @@ def fetch_bioprojects(ids):
 
 
 def array_designs_allowed(account, accessions):
-    """参照してよい ADF（大文字）の集合。取れなければ None（GEA_REF0005 をスキップ）。
+    """参照してよい ADF（大文字）の集合。届かなければ Unavailable。
 
     `/api/array_design/{ids}?account=` の答えで「その account の登録 ∪ 公開 ∪ 外部」を許す。
     直接 SQL の `apps/gea/db_meta.fetch_array_designs` と同じ判定:
@@ -311,8 +332,6 @@ def array_designs_allowed(account, accessions):
         return set()
     res = _results_by_id(lambda c: "/api/array_design/" + ",".join(c), ids,
                          params={"account": account} if account else None, label="array_design")
-    if res is None:
-        return None
     return {i for i, x in res.items()
             if x.get("exists") and (x.get("scope") == "own" or x.get("public") or x.get("is_external"))}
 
@@ -320,12 +339,10 @@ def array_designs_allowed(account, accessions):
 def bp_psubs(project_list):
     """直接 SQL の `fetch_bp_psubs` と同じ形: {PRJDB（入力の表記）: {submission_id, project_type, status_id}}。
 
-    実在する PRJDB だけが入る（入らなければ ANN0420 等が「存在しない」と報告する）。取れなければ None。
+    実在する PRJDB だけが入る（入らなければ ANN0420 等が「存在しない」と報告する）。届かなければ Unavailable。
     """
     prjdbs = [p for p in project_list if str(p).upper().startswith("PRJDB")]
     res = fetch_bioprojects(prjdbs)
-    if res is None:
-        return None
     out = {}
     for p in prjdbs:
         x = res.get(str(p).strip().upper())
@@ -340,12 +357,10 @@ def prjdb_by_psub(psub_list):
     """直接 SQL の `fetch_prjdb_by_psub` と同じ形: {PSUB: {accession, status_id}}。
 
     accession が未採番の PSUB は accession を None にする（SQL は "PRJDBNone" を返していた）。
-    取れなければ None。
+    届かなければ Unavailable。
     """
     psubs = [p for p in psub_list if str(p).upper().startswith("PSUB")]
     res = fetch_bioprojects(psubs)
-    if res is None:
-        return None
     out = {}
     for p in psubs:
         x = res.get(str(p).strip().upper())
@@ -359,14 +374,12 @@ _DEAD_STATUS = (5600, 5700)
 
 
 def umbrella_accessions(accessions):
-    """参照 PRJDB / PSUB のうち umbrella project のもの（入力の表記のまま）。取れなければ None。
+    """参照 PRJDB / PSUB のうち umbrella project のもの（入力の表記のまま）。届かなければ Unavailable。
 
     直接 SQL の `fetch_umbrella_accessions`（BP_R0016）の代わり。取り下げ・キャンセル済みは除く。
     """
     accs = [a for a in accessions if a and str(a).strip().upper().startswith(("PRJDB", "PSUB"))]
     res = fetch_bioprojects(accs)
-    if res is None:
-        return None
     out = set()
     for a in accs:
         x = res.get(str(a).strip().upper())
@@ -380,7 +393,7 @@ _LTAG_CHUNK = 30
 
 
 def biosample_ltag_prefixes(samds):
-    """{SAMD（入力の表記）: {locus_tag_prefix, ...}}。prefix が無い SAMD は入らない。取れなければ None。
+    """{SAMD（入力の表記）: {locus_tag_prefix, ...}}。prefix が無い SAMD は入らない。届かなければ Unavailable。
 
     直接 SQL の `fetch_biosample_locus_prefix`（BP_R0021）の代わり。
     record API は取り下げ・キャンセル済みのサンプルも返す（SQL は除いていた）。
@@ -390,8 +403,6 @@ def biosample_ltag_prefixes(samds):
         return {}
     res = _results_by_id(lambda c: "/api/id/" + ",".join(c) + "/ltag_prefix", samds,
                          label="ltag_prefix", chunk_size=_LTAG_CHUNK)
-    if res is None:
-        return None
     out = {}
     for sm in samds:
         x = res.get(str(sm).strip().upper())
@@ -412,15 +423,13 @@ _SUBMITTER_CHUNK = 30
 def biosample_samples(samds):
     """直接 SQL の `fetch_biosample_data` と同じ形: {SAMD（入力の表記）: {"status_id": n, 属性名: 値, ...}}。
 
-    `/api/biosample/samples?ids=`。実在する SAMD だけが入る。取れなければ None。
+    `/api/biosample/samples?ids=`。実在する SAMD だけが入る。届かなければ Unavailable。
     """
     samds = [s for s in samds if s and str(s).strip().upper().startswith("SAMD")]
     if not samds:
         return {}
     res = _results_by_id(lambda c: "/api/biosample/samples", samds,
                          params=lambda c: {"ids": ",".join(c)}, label="biosample samples")
-    if res is None:
-        return None
     out = {}
     for sm in samds:
         x = res.get(str(sm).strip().upper())
@@ -436,15 +445,13 @@ def biosample_samples(samds):
 def biosample_submitters(samds):
     """直接 SQL の `fetch_biosample_submitters` と同じ形: {SAMD: [{"email", "first", "last"}, ...]}。
 
-    BioSample の提出の連絡先（`source: biosample:contact`）だけを使う。取れなければ None。
+    BioSample の提出の連絡先（`source: biosample:contact`）だけを使う。届かなければ Unavailable。
     """
     samds = [s for s in samds if s and str(s).strip().upper().startswith("SAMD")]
     if not samds:
         return {}
     res = _results_by_id(lambda c: "/api/id/" + ",".join(c) + "/submitter", samds,
                          label="biosample submitter", chunk_size=_SUBMITTER_CHUNK)
-    if res is None:
-        return None
     out = {}
     for sm in samds:
         x = res.get(str(sm).strip().upper()) or {}
@@ -458,7 +465,7 @@ def biosample_submitters(samds):
 
 
 def dra_runs(drrs):
-    """{DRR（入力の表記）: `/api/dra/run` の結果 dict}。実在しない DRR は入らない。取れなければ None。
+    """{DRR（入力の表記）: `/api/dra/run` の結果 dict}。実在しない DRR は入らない。届かなければ Unavailable。
 
     結果には experiment / bioproject / bioproject_submission / biosample / library_* / instrument_model が入る
     （`in_table: false` の run は中身が null）。
@@ -468,8 +475,6 @@ def dra_runs(drrs):
         return {}
     res = _results_by_id(lambda c: "/api/dra/run", drrs,
                          params=lambda c: {"ids": ",".join(c)}, label="dra run")
-    if res is None:
-        return None
     return {d: res[str(d).strip().upper()] for d in drrs
             if res.get(str(d).strip().upper(), {}).get("exists")}
 
@@ -479,7 +484,7 @@ _DRA_STATUS_BY_NAME = {"Canceled": 1000, "Permanently Suppressed": 1100, "Withdr
 
 
 def drr_statuses(drrs):
-    """直接 SQL の `fetch_drr_status` と同じ形: {DRR: status 番号}。取れなければ None。
+    """直接 SQL の `fetch_drr_status` と同じ形: {DRR: status 番号}。届かなければ Unavailable。
 
     現行は submission status（1000 / 1100 / 1200 はそのまま）。800（Public）でも run が
     `was_public and is_delete` なら 1100（permanently suppressed）にする（SQL と同じ）。
@@ -489,8 +494,6 @@ def drr_statuses(drrs):
     if not drrs:
         return {}
     res = _results_by_id(lambda c: "/api/id/" + ",".join(c) + "/status", drrs, label="drr status")
-    if res is None:
-        return None
     out = {}
     for d in drrs:
         x = res.get(str(d).strip().upper())
@@ -515,29 +518,26 @@ _MISSING = object()
 
 
 def _get_json(path, params=None, label="record-api"):
-    """1 回の GET。取れなければ _MISSING。"""
-    url = base_url()
-    if not url:
-        return _MISSING
+    """1 回の GET。404（対象が 1 つも無い）なら None、届かなければ Unavailable。"""
+    url = require_url()
     try:
         r = requests.get(f"{url}{path}", params=params, timeout=_TIMEOUT)
+        if r.status_code == 404:
+            return None
         r.raise_for_status()
         return r.json()
     except Exception as e:
-        logger.warning("record-api %s の取得に失敗しました（直接 SQL に戻すかスキップします）: %s", label, e)
-        return _MISSING
+        _fail(label, e)
 
 
 def account_organization(account):
-    """(取れたか, organization)。直接 SQL の `fetch_submitter_center_name`（DRA_R0004）の代わり。
+    """(True, organization)（形は旧版と同じ）。直接 SQL の `fetch_submitter_center_name`（DRA_R0004）の代わり。
 
-    account が無い・組織が空なら (True, None)。API に届かなければ (False, None)。
+    account が無い・組織が空なら (True, None)。届かなければ Unavailable。
     """
     if not account:
         return True, None
-    d = _get_json(f"/api/account/{account}/submitter", label="account submitter")
-    if d is _MISSING:
-        return False, None
+    d = _get_json(f"/api/account/{account}/submitter", label="account submitter") or {}
     org = (d.get("organization") or "").strip() if d.get("exists") else ""
     return True, (org or None)
 
@@ -546,15 +546,13 @@ _DRA_OBJECT_KINDS = ("submission", "experiment", "run", "analysis")
 
 
 def account_dra_object_names(account):
-    """account の DRA object 名（alias ∪ accession）の集合。取れなければ _MISSING。
+    """account の DRA object 名（alias ∪ accession）の集合。一覧が上限で切れたら _MISSING（DRA_R0009 をスキップ）。
 
     直接 SQL の `fetch_account_object_names`（DRA_R0009）の代わり。空なら None（SQL と同じ）。
     """
     if not account:
         return None
-    d = _get_json(f"/api/account/{account}/dra_object", params={"limit": _LIMIT}, label="dra_object")
-    if d is _MISSING:
-        return _MISSING
+    d = _get_json(f"/api/account/{account}/dra_object", params={"limit": _LIMIT}, label="dra_object") or {}
     if d.get("truncated"):
         logger.warning("record-api dra_object が上限で切れました（DRA_R0009 はスキップします）")
         return _MISSING
@@ -569,7 +567,7 @@ def account_dra_object_names(account):
 
 
 def gea_submission_type(esub_or_egead):
-    """GEA の submission type の番号（1 / 2 / 3 …）。無ければ None、取れなければ _MISSING。
+    """GEA の submission type の番号（1 / 2 / 3 …）。無ければ None。
 
     直接 SQL の `apps/gea/db_meta.fetch_submission_type` の代わり（`/status` の `detail.submission_type_id`）。
     """
@@ -577,7 +575,210 @@ def gea_submission_type(esub_or_egead):
     if not key:
         return None
     res = _results_by_id(lambda c: "/api/id/" + ",".join(c) + "/status", [key], label="gea status")
-    if res is None:
-        return _MISSING
     x = res.get(key) or {}
     return (x.get("detail") or {}).get("submission_type_id") if x.get("exists") else None
+
+
+# ---------------------------------------------------------------------------
+# BioSample の locus_tag_prefix と cancel 済み sample（2026-12-31。BS_R0091 / R0102 の直接 SQL の代わり）
+# ---------------------------------------------------------------------------
+
+# record API の一括照会が受ける prefix の形（これ以外が 1 つでも混ざると 400 でまとめて断られる）。
+# 形式外の値は BS_R0099 が error にするので、R0091 で見なくても漏れない。
+_LTAG_FORM = None
+_LTAG_BATCH = 1000          # /api/biosample/ltag_prefix の 1 回の上限
+_SAMPLES_LIMIT = 20000      # /api/biosample/submission/{ssub}/samples の上限（最大の SSUB は 19,084）
+_CANCELLED_STATUSES = "withdrawn,canceled"   # 直接 SQL の CANCELLED_STATUS_IDS（5600 / 5700）
+
+
+def _ltag_form():
+    global _LTAG_FORM
+    if _LTAG_FORM is None:
+        import re
+        _LTAG_FORM = re.compile(r"^[A-Za-z0-9]{1,32}$")
+    return _LTAG_FORM
+
+
+def biosample_ltag_prefix_usage(prefixes):
+    """{prefix: {SSUB, ...}}（biosample DB でその prefix を使っている submission。Withdrawn / Canceled の
+    sample は除く）。使われていない prefix は入らない。届かなければ Unavailable。
+
+    直接 SQL の `apps/biosample/db_meta.fetch_registered_locus_tag_prefixes`（DB の全 prefix を毎回引く）の代わり。
+    **検証中の submission の prefix だけ**を `POST /api/biosample/ltag_prefix` で 1,000 個ずつ照会する。
+    結果は DB 全体と突き合わせたものなので、R0091（DB 単位の重複）の判定は変わらない
+    （本番 DB の 1,000 個で SQL と不一致 0。2026-12-31）。
+    """
+    form = _ltag_form()
+    wanted = sorted({str(p).strip() for p in prefixes if p and form.match(str(p).strip())})
+    if not wanted:
+        return {}
+    url = require_url()
+    out = {}
+    try:
+        for i in range(0, len(wanted), _LTAG_BATCH):
+            chunk = wanted[i:i + _LTAG_BATCH]
+            r = requests.post(f"{url}/api/biosample/ltag_prefix", json={"prefixes": chunk}, timeout=_TIMEOUT)
+            r.raise_for_status()
+            results = r.json().get("results")
+            if not isinstance(results, list):
+                raise ValueError("results が list ではない")
+            for x in results:
+                if isinstance(x, dict) and x.get("used") and x.get("prefix"):
+                    out[str(x["prefix"]).strip()] = {str(s).strip() for s in x.get("submission_ids") or [] if s}
+    except Exception as e:
+        _fail("ltag_prefix", e)
+    return out
+
+
+def biosample_cancelled_samples(submission_id):
+    """検証中 submission の cancel 済み（Withdrawn / Canceled）sample の sample_name と SAMD の集合。
+    submission が DB に無ければ空集合、一覧が上限で切れたら None。
+
+    直接 SQL の `apps/biosample/db_meta.fetch_cancelled_samples` の代わり
+    （`/api/biosample/submission/{ssub}/samples?status=withdrawn,canceled`）。
+    """
+    sub = (submission_id or "").strip()
+    if not sub:
+        return set()
+    d = _get_json(f"/api/biosample/submission/{sub}/samples",
+                  params={"status": _CANCELLED_STATUSES, "limit": _SAMPLES_LIMIT}, label="submission samples") or {}
+    if d.get("truncated"):
+        logger.warning("record-api submission samples が上限で切れました（このルールはスキップします）")
+        return None
+    keys = set()
+    for x in d.get("results") or []:
+        for k in (x.get("sample_name"), x.get("id")):
+            if k and str(k).strip():
+                keys.add(str(k).strip())
+    return keys
+
+
+# ---------------------------------------------------------------------------
+# account の BioProject の title / description（2026-12-31。BP_R0004 の直接 SQL の代わり）
+# ---------------------------------------------------------------------------
+
+_BP_EXCLUDE = "withdrawn,canceled"   # 直接 SQL の status_id NOT IN (5600, 5700)
+
+
+def account_project_names(account):
+    """account が登録した accession 付き BioProject の [(title, description, accession, PSUB), ...]。
+    一覧が上限で切れたら None。
+
+    直接 SQL の `apps/bioproject/db_meta.fetch_account_project_names` の代わり。
+    `/api/account/{a}/bioproject?include_description=true` は umbrella を返さないので、
+    `scope=umbrella`（親に選べる umbrella。他人の permitted も含む）を別に引いて `scope=own` の行だけ足す。
+    status は SQL と同じく Withdrawn / Canceled だけを落とす（`status=all&exclude_status=…`）。
+    """
+    acct = (account or "").strip()
+    if not acct:
+        return []
+    out = []
+    seen = set()
+    for scope in ("own", "umbrella"):
+        d = _get_json(f"/api/account/{acct}/bioproject",
+                      params={"scope": scope, "include_description": "true", "status": "all",
+                              "exclude_status": _BP_EXCLUDE, "limit": _LIMIT},
+                      label=f"bioproject {scope}") or {}
+        if d.get("truncated"):
+            logger.warning("record-api bioproject %s が上限で切れました（このルールはスキップします）", scope)
+            return None
+        for x in d.get("results") or []:
+            if x.get("scope") != "own" or not x.get("id"):
+                continue
+            acc = str(x["id"]).strip()
+            if acc in seen:
+                continue
+            seen.add(acc)
+            out.append(((x.get("title") or "").strip(),
+                        ((x.get("detail") or {}).get("description") or "").strip(),
+                        acc, (x.get("submission_id") or "").strip()))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# GEA と DRA の連携（段 2-4。直接 SQL の apps/gea/db_meta.fetch_dra_* の代わり）
+# ---------------------------------------------------------------------------
+
+_DRA_SUB_CHUNK = 50          # /api/dra/{DRA,DRA,...}/run に 1 回で渡す登録の数
+_LIBRARY_KEYS = ("library_source", "library_selection", "library_strategy",
+                 "library_layout", "instrument_model")
+
+
+def dra_experiment_library(drxs):
+    """{DRX: {library_source, library_selection, library_strategy, library_layout, instrument_model}}。
+    届かなければ Unavailable。直接 SQL の `fetch_dra_experiment_library`（GEA_LC0004）の代わり。
+
+    `/api/dra/experiment?ids=` を使う。表に載らない DRX（削除済み・run が無い）は入れない
+    （SQL も削除済みは返さない。run の無い DRX は SDRF の DRR と組にならないので突合の外）。
+    """
+    # 形式の崩れた DRX（桁不足など）は 400 で同じ問い合わせを巻き込むので外す
+    drxs = sorted({d for d in (str(x).strip().upper() for x in drxs or ())
+                   if re.match(r"^DRX(\d{6}|[1-9]\d{6,})$", d)})
+    if not drxs:
+        return {}
+    res = _results_by_id(lambda c: "/api/dra/experiment", drxs,
+                         params=lambda c: {"ids": ",".join(c)}, label="dra experiment")
+    return {d: {k: (x.get(k) or "").strip() for k in _LIBRARY_KEYS}
+            for d, x in res.items() if x.get("in_table")}
+
+
+def dra_submission_run_rows(dra_accessions):
+    """DRA 登録の run 行（`/api/dra/{DRA,...}/run`）を全部返す。上限で切れたら None。"""
+    subs = sorted({str(a).strip().upper() for a in dra_accessions or () if a})
+    if not subs:
+        return []
+    rows = []
+    for chunk in _chunks(subs, _DRA_SUB_CHUNK):
+        d = _get_json(f"/api/dra/{','.join(chunk)}/run", params={"limit": _LIMIT}, label="dra submission run")
+        if d is None:        # 404: どの登録も無い（新 DRA だけの登録など）
+            continue
+        if d.get("truncated"):
+            logger.warning("record-api dra submission run が上限で切れました（このルールはスキップします）")
+            return None
+        rows.extend(x for x in d.get("results") or [] if isinstance(x, dict))
+    return rows
+
+
+
+# ---------------------------------------------------------------------------
+# SSUB 単位の全サンプル＋属性（段 2-5。直接 SQL の apps/ddbj/db_meta_biosample.fetch_biosample_ssub の代わり）
+# ---------------------------------------------------------------------------
+
+def biosample_ssub(samds):
+    """入力 SAMD が属する SSUB の全サンプル＋属性。`(ssub_map, found_samds)`、SSUB の一覧が上限で切れたら None。
+
+    形は直接 SQL の `fetch_biosample_ssub` と同じ（`-b` の SSUB TSV と GEA / MB の sdrf2bs が使う）:
+      ssub_map: {SSUB: {"samples": [{"smp_id", "sample_name", "accession_id", "status_id",
+                                      "package", "package_group", "env_package", "attributes": {名: 値}}]}}
+    - SAMD → SSUB は `/api/biosample/samples?ids=` の `submission_id`
+    - SSUB の全サンプル（accession 未発行も含む）は `/api/biosample/submission/{ssub}/samples`
+      （`smp_id` 順、属性は `seq_no` 順。SQL と同じ並び）。上限で切れたら None
+    - `smp_id` は record API が返さないので None（TSV の生成では使わない）
+    """
+    samds = sorted({str(s).strip().upper() for s in samds or () if str(s).strip().upper().startswith("SAMD")})
+    if not samds:
+        return {}, set()
+    res = _results_by_id(lambda c: "/api/biosample/samples", samds,
+                         params=lambda c: {"ids": ",".join(c)}, label="biosample samples (ssub)")
+    found = {s for s in samds if (res.get(s) or {}).get("exists")}
+    ssubs = sorted({str(res[s]["submission_id"]).strip() for s in found if res[s].get("submission_id")})
+    ssub_map = {}
+    for sid in ssubs:
+        d = _get_json(f"/api/biosample/submission/{sid}/samples",
+                      params={"limit": _SAMPLES_LIMIT}, label="submission samples (ssub)") or {}
+        if d.get("truncated"):
+            logger.warning("record-api submission samples が上限で切れました（SSUB TSV は作りません）")
+            return None
+        samples = []
+        for x in d.get("results") or []:
+            attrs = {}
+            for a in x.get("attributes") or []:
+                if isinstance(a, dict) and a.get("name") is not None:
+                    attrs[str(a["name"])] = a.get("value")
+            samples.append({"smp_id": None, "sample_name": x.get("sample_name"),
+                            "accession_id": x.get("id"), "status_id": x.get("status_id"),
+                            "package": x.get("package"), "package_group": x.get("package_group"),
+                            "env_package": x.get("env_package"), "attributes": attrs})
+        if samples:
+            ssub_map[sid] = {"samples": samples}
+    return ssub_map, found

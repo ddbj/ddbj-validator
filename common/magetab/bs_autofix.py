@@ -129,7 +129,7 @@ def apply_bs2sdrf(sub, proposals):
 def build_ssub_tsvs(sub, proposals, out_dir, ref_cols):
     """sdrf2bs: SDRF 値で BioSample を更新する SSUB 単位 TSV を <out>/biosample/ に生成（内部 DB 必須）。
 
-    ddbj の db_meta_biosample.fetch_biosample_ssub ＋ biosample.tsv.build_ssub_tsv を再利用。
+    SSUB の全サンプルは record API（common.record_api.biosample_ssub）、TSV は biosample.tsv.build_ssub_tsv を再利用。
     既存 biosample/*.txt は掃除してから生成する（取り違え防止）。保存メッセージは ddbj 体裁。
     """
     biosample_dir = Path(out_dir) / "biosample"
@@ -142,15 +142,19 @@ def build_ssub_tsvs(sub, proposals, out_dir, ref_cols):
         return []
 
     from apps.ddbj.biosample import tsv as bstsv
-    from apps.ddbj.db_meta_biosample import fetch_biosample_ssub
-    from common.db_manager import DatabaseManager
+    from common import record_api
 
     overrides = {}
     for p in sdrf2bs:
         overrides.setdefault(p["samd"], {})[p["attr"]] = p["sdrf_value"]
 
-    conn = DatabaseManager().get_bs_conn()
-    ssub_map, _found = fetch_biosample_ssub(conn, sorted(_bs.referenced_samds(sub, ref_cols)))
+    samds = sorted(_bs.referenced_samds(sub, ref_cols))
+    # SSUB の全サンプルは record API で引く（段 2-5。届かなければ record_api.Unavailable）
+    got = record_api.biosample_ssub(samds)
+    if got is None:
+        print("  [WARN] A BioSample submission is too large to read from record-api. SSUB TSV was not generated.")
+        return []
+    ssub_map, _found = got
     fixed_attributes, packages = bstsv.load_biosample_definitions()
 
     biosample_dir.mkdir(parents=True, exist_ok=True)

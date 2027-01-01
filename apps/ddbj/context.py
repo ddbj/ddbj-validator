@@ -43,8 +43,6 @@ class ValidationContext:
     bs_data: dict = field(default_factory=dict)
     bs_submitters: dict = field(default_factory=dict)
     bs_smp_ids: dict = field(default_factory=dict)
-    psub_to_prjdb: dict = field(default_factory=dict)
-    smp_id_to_samd: dict = field(default_factory=dict)
     institution_codes: dict = field(default_factory=dict)
     cv_terms: dict = field(default_factory=dict)
     

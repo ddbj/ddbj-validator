@@ -9,7 +9,10 @@ def get_active_divisions(records, ddbj_dict, tax_data):
     """
     divisions = {
         "datatype": set(),
-        "taxonomic": set()
+        "taxonomic": set(),
+        # COMMON の DIVISION / DATATYPE で申告された datatype division だけ（下の 3. で
+        # environmental_sample から足す ENV を含まない）。ANN1800 の判定に使う。
+        "declared": set(),
     }
     common_rec = records.get("COMMON")
     div_rules = ddbj_dict.get("divisions", {})
@@ -44,6 +47,8 @@ def get_active_divisions(records, ddbj_dict, tax_data):
                         if req_div:
                             divisions["datatype"].add(req_div.strip().upper())
                             
+    divisions["declared"] = set(divisions["datatype"])
+
     # 3. Taxonomy DB (organism) から Division を取得 (Taxonomic Division)
     for record in records.values():
         for feat in record.features:

@@ -1,33 +1,23 @@
 """DRA_R0041 / R0015 の account BioProject 集合（2026-10-06）。
 
 古い DRA 登録は外部参照許可（ext_permit）に PRJDA / PRJNA で登録されている。
-- record-api があれば `?scope=citable`（own ＋ permitted。PRJDA / PRJNA も入る）を使う。
-- API が None（未設定 / 失敗 / truncated）なら直 SQL にフォールバックし、
-  そちらでも ext_permit の PRJ* をそのまま許可として通す。
+record API の `citable/check`（判定できない他極の ID は `?scope=citable` の一覧。own ＋ permitted で
+PRJDA / PRJNA も入る）で引く（直接 SQL の戻り先は 2027-01-01 に消した）。
 """
 from types import SimpleNamespace
 
-from apps.dra import cli, db_meta
+import pytest
+
+from apps.dra import cli
 from apps.dra.context import ValidationContext
 from apps.dra.rules.account import DRA_R0015
 from common import record_api
 
 
-def _try(label, fn):
-    return fn()
-
-
-_DM = SimpleNamespace(get_bp_conn=lambda: None)
-
-
-def _patch_dm(monkeypatch):
-    """_fetch_db_meta の DatabaseManager を、どの接続も None を返す偽物に差し替える。"""
-    import common.db_manager as dbm
-    monkeypatch.setattr(dbm, "DatabaseManager", lambda: SimpleNamespace(
-        get_dra_conn=lambda: None, get_bp_conn=lambda: None, get_bs_conn=lambda: None,
-        get_submitter_conn=lambda: None))
-    monkeypatch.setattr(db_meta, "fetch_submitter_center_name", lambda *a: None)
-    monkeypatch.setattr(db_meta, "fetch_account_object_names", lambda *a: set())
+def _patch_account(monkeypatch):
+    """R0004 / R0009 用の所属と object 名は空にする（ここで見るのは引用可否だけ）。"""
+    monkeypatch.setattr(record_api, "account_organization", lambda a: (True, None))
+    monkeypatch.setattr(record_api, "account_dra_object_names", lambda a: None)
 
 
 def _dra_sub(study="PRJDA43375", sample="SAMN13091859"):
@@ -39,51 +29,25 @@ def _ctx():
     return ValidationContext(account="makokuro", skip_db=False, skip_ncbi=True, skip_auth=False)
 
 
-def test_uses_record_api_check_when_enabled(monkeypatch):
+def test_uses_record_api_check(monkeypatch):
     monkeypatch.setenv(record_api.BASE_URL_ENV, "https://record.example/")
-    monkeypatch.delenv(record_api.ONLY_ENV, raising=False)
-    _patch_dm(monkeypatch)
+    _patch_account(monkeypatch)
     monkeypatch.setattr(record_api, "check_refs", lambda a, ids: record_api.RefCheck(
         set(ids), {"PRJDA43375"}, {"PRJDA43375"}, {}))
-    for fn in ("fetch_account_bioprojects", "fetch_account_biosamples", "fetch_account_runs"):
-        monkeypatch.setattr(db_meta, fn, lambda *a: (_ for _ in ()).throw(AssertionError("SQL は呼ばない")))
     ctx = _ctx()
     cli._fetch_db_meta(ctx, _dra_sub(), "makokuro")
     assert ctx.account_bioprojects == {"PRJDA43375"}
     assert ctx.account_biosamples == set()
 
 
-def test_falls_back_to_sql_when_api_fails(monkeypatch):
+def test_failure_stops_the_validation(monkeypatch):
     monkeypatch.setenv(record_api.BASE_URL_ENV, "https://record.example/")
-    monkeypatch.delenv(record_api.ONLY_ENV, raising=False)
-    _patch_dm(monkeypatch)
-    monkeypatch.setattr(record_api, "check_refs", lambda a, ids: None)
-    monkeypatch.setattr(db_meta, "fetch_account_bioprojects", lambda *a: {"PRJDB1"})
-    monkeypatch.setattr(db_meta, "fetch_account_biosamples", lambda *a: {"SAMD1"})
-    monkeypatch.setattr(db_meta, "fetch_account_runs", lambda *a: set())
-    ctx = _ctx()
-    cli._fetch_db_meta(ctx, _dra_sub(), "makokuro")
-    assert ctx.account_bioprojects == {"PRJDB1"} and ctx.account_biosamples == {"SAMD1"}
 
-
-def test_sql_only_when_api_disabled(monkeypatch):
-    monkeypatch.delenv(record_api.BASE_URL_ENV, raising=False)
-    monkeypatch.delenv(record_api.ONLY_ENV, raising=False)
-    _patch_dm(monkeypatch)
-    monkeypatch.setattr(record_api, "check_refs",
-                        lambda *a: (_ for _ in ()).throw(AssertionError("API は呼ばない")))
-    monkeypatch.setattr(db_meta, "fetch_account_bioprojects", lambda *a: {"PRJDB2"})
-    monkeypatch.setattr(db_meta, "fetch_account_biosamples", lambda *a: set())
-    monkeypatch.setattr(db_meta, "fetch_account_runs", lambda *a: set())
-    ctx = _ctx()
-    cli._fetch_db_meta(ctx, _dra_sub(), "makokuro")
-    assert ctx.account_bioprojects == {"PRJDB2"}
-
-
-def test_sql_permit_passes_prjda_and_prjna():
-    # bp_conn 無し: PSUB の PRJDB 変換はできないが、PRJ* の許可はそのまま通る
-    got = db_meta._psub_to_prjdb(None, {"PRJDA43375", "prjna45951", "PRJDB9", "PSUB000001"})
-    assert got == {"PRJDA43375", "PRJNA45951", "PRJDB9"}
+    def boom(*a, **k):
+        raise ConnectionError("refused")
+    monkeypatch.setattr(record_api.requests, "get", boom)
+    with pytest.raises(record_api.Unavailable):
+        cli._fetch_db_meta(_ctx(), _dra_sub(), "makokuro")
 
 
 def test_r0015_passes_permitted_prjda():

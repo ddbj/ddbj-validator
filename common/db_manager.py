@@ -2,13 +2,6 @@ import os
 import psycopg2
 
 
-class DirectSqlDisabled(RuntimeError):
-    """`DDBJ_RECORD_API_ONLY` で業務 DB への直接 SQL を止めているときに投げる。
-
-    呼び出し側は既存の「取得失敗 → None（ルールをスキップ）」の経路で吸収する。
-    """
-
-
 def make_placeholders(n):
     """IN 句用のプレースホルダ文字列 `%s, %s, ...`（n 個）を生成する。"""
     return ', '.join(['%s'] * n)
@@ -33,77 +26,32 @@ def execute_in_query(conn, sql_template, in_values, params=None):
 
 
 class DatabaseManager:
-    """
-    複数データベースへの接続を一元管理し、必要なタイミングでコネクションを張るクラス。
+    """taxonomy（g-actual の utax_*）と journal の DB 接続を管理する。
 
-    **接続はプロセス内で共有する**（`_conns` はクラス属性）。`DatabaseManager()` は
-    アプリ内の 15 か所以上から、`DatabaseManager().get_bs_conn()` のような使い捨ての形も含めて
-    呼ばれる。インスタンスごとに持つと **呼ばれた回数ぶん接続が増え**、1 プロセスで複数の
-    検証を回す E2E ハーネスではロールの接続数上限
-    （`FATAL: ロール"…"からの接続が多すぎます`）に当たってルールが黙ってスキップされる。
-    共有にすれば 1 プロセスあたり最大 6 本（DB の種類ぶん）で済む。
+    **直接 SQL で引くのはこれだけ**（2027-01-01）。BioProject / BioSample / DRA / GEA / submitter の
+    参照は record API で引く（`common/record_api.py`。業務 DB への接続口は消した）。
+
+    **接続はプロセス内で共有する**（`_conns` はクラス属性）。`DatabaseManager()` は使い捨ての形でも
+    呼ばれる。インスタンスごとに持つと呼ばれた回数ぶん接続が増え、1 プロセスで複数の検証を回す
+    E2E ハーネスではロールの接続数上限に当たってルールが黙ってスキップされる。
 
     `ProcessPoolExecutor` のワーカーは別プロセスなのでクラス属性も別になる（共有されない）。
     """
-    _conns = {
-        "tax": None,
-        "bp": None,
-        "bs": None,
-        "dra": None,
-        "submitter": None,
-        "gea": None
-    }
-
-    def _get_conn(self, key, db_env_name, is_tax=False):
-        # 直接 SQL を使わないモード（B-2）では業務 DB に接続しない。新システムの DB は
-        # 現行スキーマ前提の SQL が通らないため、誤って現行 DB を引いて「存在しない」と
-        # 言わないよう、接続そのものを止める。taxonomy は新システムと無関係の参照データなので許す。
-        if not is_tax:
-            from common import record_api
-            if record_api.only():
-                raise DirectSqlDisabled(f"direct SQL is disabled by {record_api.ONLY_ENV} ({key})")
-        if self._conns.get(key) is None:
-            if is_tax:
-                db_name = os.environ.get("PGDATABASE") or os.environ.get("DDBJ_DB_NAME")
-                db_port = os.environ.get("PGPORT") or os.environ.get("DDBJ_DB_PORT")
-                # taxonomy（g-actual の utax_*）は**環境に関係なく本番の g-actual**を読む（2026-12-30）。
-                # g/e/w-test は毎週土曜に -actual で上書きされる写しで、utax_* は g-actual が毎日更新される。
-                # 業務 DB が TEST（stg 系）でも g/e/w だけ本番に向けられるよう、ホストを DDBJ_DB_HOST で分ける
-                # （未設定なら従来どおり DB_HOST）。
-                self._conns[key] = psycopg2.connect(
-                    host=os.environ.get("DDBJ_DB_HOST") or os.environ.get("DB_HOST"),
-                    port=db_port,
-                    dbname=db_name,
-                    user=os.environ.get("DDBJ_DB_USER"),
-                    password=os.environ.get("DDBJ_DB_PASS")
-                )
-            else:
-                self._conns[key] = psycopg2.connect(
-                    host=os.environ.get("DB_HOST"),
-                    port=os.environ.get("DB_PORT"),
-                    dbname=os.environ.get(db_env_name),
-                    user=os.environ.get("DB_USER"),
-                    password=os.environ.get("DB_PASS")
-                )
-        return self._conns[key]
+    _conns = {"tax": None}
 
     def get_tax_conn(self):
-        return self._get_conn("tax", "", is_tax=True)
-
-    def get_bp_conn(self):
-        return self._get_conn("bp", "BP_DB_NAME")
-
-    def get_bs_conn(self):
-        return self._get_conn("bs", "BS_DB_NAME")
-
-    def get_dra_conn(self):
-        return self._get_conn("dra", "DRA_DB_NAME")
-
-    def get_submitter_conn(self):
-        return self._get_conn("submitter", "SUBMITTER_DB_NAME")
-
-    def get_gea_conn(self):
-        return self._get_conn("gea", "GEA_DB_NAME")
+        if self._conns.get("tax") is None:
+            # taxonomy（g-actual の utax_*）は**環境に関係なく本番の g-actual**を読む（2026-12-30）。
+            # g/e/w-test は毎週土曜に -actual で上書きされる写しで、utax_* は g-actual が毎日更新される。
+            # ホストは DDBJ_DB_HOST（未設定なら DB_HOST）。
+            self._conns["tax"] = psycopg2.connect(
+                host=os.environ.get("DDBJ_DB_HOST") or os.environ.get("DB_HOST"),
+                port=os.environ.get("PGPORT") or os.environ.get("DDBJ_DB_PORT"),
+                dbname=os.environ.get("PGDATABASE") or os.environ.get("DDBJ_DB_NAME"),
+                user=os.environ.get("DDBJ_DB_USER"),
+                password=os.environ.get("DDBJ_DB_PASS"),
+            )
+        return self._conns["tax"]
 
     def close_all(self):
         """全接続を閉じ、スロットを None に戻す。

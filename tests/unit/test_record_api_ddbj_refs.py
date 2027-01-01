@@ -25,7 +25,6 @@ class _Resp:
 @pytest.fixture
 def api(monkeypatch):
     monkeypatch.setenv(record_api.BASE_URL_ENV, "https://record.example/")
-    monkeypatch.delenv(record_api.ONLY_ENV, raising=False)
     return record_api
 
 
@@ -96,13 +95,15 @@ def test_drr_statuses_follow_the_sql_rules(api, monkeypatch):
                    "DRR000004": 1000, "DRR000005": "Private"}
 
 
-def test_failure_is_none_so_the_caller_falls_back(api, monkeypatch):
+def test_failure_raises(api, monkeypatch):
     def boom(*a, **k):
         raise OSError("down")
 
     monkeypatch.setattr(record_api.requests, "get", boom)
-    assert api.biosample_samples(["SAMD00000001"]) is None
-    assert api.dra_runs(["DRR000001"]) is None
+    with pytest.raises(record_api.Unavailable):
+        api.biosample_samples(["SAMD00000001"])
+    with pytest.raises(record_api.Unavailable):
+        api.dra_runs(["DRR000001"])
 
 
 # ---------------------------------------------------------------- DRA_R0004 / R0009・GEA の submission type
@@ -134,4 +135,5 @@ def test_gea_submission_type(api, monkeypatch):
         {"id": "E-GEAD-500", "exists": True, "detail": {"submission_type_id": 2}}]})
     assert api.gea_submission_type("e-gead-500") == 2
     monkeypatch.setattr(record_api.requests, "get", lambda *a, **k: (_ for _ in ()).throw(OSError()))
-    assert api.gea_submission_type("E-GEAD-500") is record_api._MISSING
+    with pytest.raises(record_api.Unavailable):
+        api.gea_submission_type("E-GEAD-500")

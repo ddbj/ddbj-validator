@@ -1,0 +1,4 @@
+*sample_name	*sample_title	description	*organism	taxonomy_id	bioproject_id	*collection_date	*geo_loc_name	strain	age	antibody	biological_replicate	biomaterial_provider	breed	cell_line	cell_type	cultivar	culture_collection	dev_stage	disease	disease_stage	ecotype	genetic_modification	genotype	growth_protocol	infection	isolate	isolation_source	karyotype	lat_lon	passage_history	phenotype	sample_type	sex	specimen_voucher	stress	temp	time	tissue	treatment
+1	1		Homo sapiens			2000-01-01	Japan		30								NBRC:1																						
+2	2		Homo sapien			2000-01-01	Japan:Mishima		30																														
+3	3		Arabidopsis thaliana			2000	Japan		30																														
