@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from apps.ddbj.preprocessor import preprocess_files, ANN_EXTENSIONS
-from apps.ddbj.parser import parse_ddbj_submission, strip_terminator, has_seq_cleanup_chars, SEQ_CLEANUP_PATTERN
+from apps.ddbj.parser import strip_terminator, has_seq_cleanup_chars, SEQ_CLEANUP_PATTERN
 from apps.ddbj.fasta_stream import fixed_seq_write_fast
 from apps.ddbj.utils.translation import get_cds_translation_params, get_insdc_translation
 from common.features import get_features, get_expected_transl_table
@@ -25,14 +25,9 @@ class AutofixTask:
     ann_path: Any
     seq_path: Any
     file_updates: Any
-    tax_data: Any
-    cv_terms: Any
     report_out_dir: Any
-    # definitions.json（metadata_field の判定に使う）。空だと再パース時に DBLINK 等が生物学的
-    # フィーチャー扱いになり、COMMON テンプレートの展開先がずれる。
-    ddbj_dict: Any = None
     # 検証ワーカーが書いた前処理済みの ann 行・クリーンな FASTA・AA FASTA の置き場（.val_tmp）。
-    # あればそれを使い、ファイルの読み直しと再パースをしない。
+    # フェーズ 3 はこれだけを使う（ファイルの読み直しと再パースはしない）。--scope source では使わない。
     tmp_dir_str: Any = None
     # --scope source: fixed/ には .ann だけを書く（FASTA は読まないので、FASTA と aa/ は作らない）
     source_only: bool = False
@@ -73,23 +68,17 @@ def _apply_autofix_worker(task):
     ann_path = task.ann_path
     seq_path = task.seq_path
     file_updates = task.file_updates
-    tax_data = task.tax_data
-    cv_terms = task.cv_terms
     report_out_dir = task.report_out_dir
 
     if task.source_only:
         return _write_source_scope_ann(ann_path, file_updates, report_out_dir)
 
-    cache = phase3_cache_paths(task.tmp_dir_str, ann_path) if task.tmp_dir_str else None
-    use_cache = cache is not None and cache["ann_lines"].exists()
-    if use_cache:
-        with open(cache["ann_lines"], "rb") as f:
-            ann_lines = pickle.load(f)
-        records = None
-    else:
-        ann_lines, fasta_content, _ = preprocess_files(ann_path, seq_path, stream_fasta=True)
-        records, _, _ = parse_ddbj_submission(fasta_content, ann_path, ann_lines, task.ddbj_dict or {})
-    
+    # 中間ファイルは検証ワーカーが必ず書いている（validate_worker が --common-only / --scope source 以外で
+    # write_phase3_cache を呼ぶ。--common-only はフェーズ 3 に来ない）。無ければここで FileNotFoundError。
+    cache = phase3_cache_paths(task.tmp_dir_str, ann_path)
+    with open(cache["ann_lines"], "rb") as f:
+        ann_lines = pickle.load(f)
+
     # -o オプションがあればそこへ。なければ入力ファイルの親へ
     base_out_dir = Path(report_out_dir) if report_out_dir else Path(ann_path).parent
     
@@ -97,12 +86,9 @@ def _apply_autofix_worker(task):
     fixed_dir.mkdir(parents=True, exist_ok=True)
     
     fixed_fasta = fixed_dir / Path(seq_path).name 
-    if use_cache:
-        # FASTA が空のときは中間ファイルもできない（fast_copy_and_fix_fasta と同じ）
-        if cache["fasta"].exists():
-            shutil.move(str(cache["fasta"]), str(fixed_fasta))
-    else:
-        fast_copy_and_fix_fasta(fasta_content, fixed_fasta)
+    # FASTA が空のときは中間ファイルもできない（fast_copy_and_fix_fasta と同じ）
+    if cache["fasta"].exists():
+        shutil.move(str(cache["fasta"]), str(fixed_fasta))
                 
     original_ann_name = _fixed_ann_name(ann_path)
     fixed_ann = fixed_dir / original_ann_name
@@ -116,13 +102,10 @@ def _apply_autofix_worker(task):
     base_name = original_ann_name[:-4] if original_ann_name.endswith('.ann') else Path(original_ann_name).stem
     aa_fasta_path = aa_dir / f"AA_{base_name}.faa"
     
-    if use_cache:
-        is_aa_written = cache["aa"].exists()
-        if is_aa_written:
-            aa_fasta_path.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(cache["aa"]), str(aa_fasta_path))
-    else:
-        is_aa_written = write_aa_fasta(records, aa_fasta_path, tax_data, cv_terms)
+    is_aa_written = cache["aa"].exists()
+    if is_aa_written:
+        aa_fasta_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(cache["aa"]), str(aa_fasta_path))
     
     msgs = []
     if file_updates:

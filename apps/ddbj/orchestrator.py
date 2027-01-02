@@ -241,8 +241,8 @@ class ValidatorPipeline(ExternalFetchMixin, BiosampleTsvMixin):
             # report_out_dir を引数に追加
             autofix_tasks.append(AutofixTask(
                 ann_path=ann_path, seq_path=seq_path, file_updates=file_updates,
-                tax_data=self.tax_data, cv_terms=self.cv_terms, report_out_dir=self.report_out_dir,
-                ddbj_dict=self.ddbj_dict, tmp_dir_str=str(self.tmp_dir), source_only=self.source_only))
+                report_out_dir=self.report_out_dir,
+                tmp_dir_str=str(self.tmp_dir), source_only=self.source_only))
 
         with ProcessPoolExecutor(max_workers=self.jobs) as executor:
             for msg in executor.map(_apply_autofix_worker, autofix_tasks):
