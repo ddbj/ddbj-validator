@@ -51,7 +51,7 @@ python3 make_fixture.py Omics_template.txt SSUB052395_browser_test.txt
 
 - **submit しない。** 一度 submit すると `BS_R0028`（account 内での sample name の重複）が出るようになり、期待値が変わる。
 - **account 名・パスワードはここに書かない**（公開リポジトリ）。`.env` の `ACCOUNT_A` / `ACCOUNT_A_PASS` を見る。
-- **期待値の 27 件はすべて D-way の画面に出る**（2027-01-01、1.1.11 を prod に載せた後に確認。2027-01-02、1.1.12 でも同じ。画面の件数は「18 errors / 9 warnings」）。
+- **期待値の 27 件はすべて D-way の画面に出る**（2027-01-01、1.1.11 を prod に載せた後に確認。2027-01-02、1.1.12・1.1.13 でも同じ。画面の件数は「18 errors / 9 warnings」）。
   bt19 の値は画面で `cafÃ©` と文字化けして見えるが、D-way の表示の問題で、判定は期待どおり BS_R0058。
 - **sample_name の重複（BS_R0143）は入れていない。** D-way がファイル内の重複を先に見て
   `Duplicated sample_name : …` と断り、validator を呼ばないため（BS_R0143 は D-way の画面では確かめられない）。
