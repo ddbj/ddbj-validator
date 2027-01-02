@@ -10,7 +10,7 @@ from apps.ddbj.utils.features import is_pseudogene
 from apps.ddbj.db_metadata import get_expected_transl_table
 from apps.ddbj.parser import _parse_location_string
 from intervaltree import IntervalTree
-from apps.ddbj.utils.translation import get_cds_translation_params, get_insdc_translation
+from apps.ddbj.utils.translation import get_cds_translation_params, get_insdc_translation, translate_codons
 
 logger = logging.getLogger(__name__)
 
@@ -651,11 +651,11 @@ class CDS_TRANSLATION_VALIDATOR(BaseRule):
                 logger.debug(f"Failed to extract feature sequence: {e}", exc_info=True)
                 continue
                 
-            cds_seq = seq_str[codon_start - 1:]
+            cds_seq = seq_str[codon_start - 1:].upper()
             
             codons = []
             for i in range(0, len(cds_seq), 3):
-                codon = cds_seq[i:i+3].upper()
+                codon = cds_seq[i:i+3]
                 
                 if len(codon) == 3:
                     codons.append(codon)
@@ -686,7 +686,7 @@ class CDS_TRANSLATION_VALIDATOR(BaseRule):
             # -------------------------------------------------------------
             valid_seq_str = "".join(codons)
             try:
-                full_aa = str(Seq(valid_seq_str).translate(table=table_id))
+                full_aa = translate_codons(valid_seq_str, table_id)
             except Exception:
                 full_aa = "X" * len(codons) # 万が一エラーになった場合のフォールバック
 
@@ -716,6 +716,10 @@ class CDS_TRANSLATION_VALIDATOR(BaseRule):
                         res = self.feature_result(record, feature, msg, level="error", rule="AXS6050", target="CDS")
                         results.append(res)
                         
+            # 訳せないコドンも途中の終止コドンも無ければ、コドンごとに見るまでもない
+            if "X" not in full_aa and "*" not in full_aa[:-1]:
+                continue
+
             has_transl_except = "transl_except" in feature.qualifiers
             
             # 内部コドンのチェック (一括翻訳した full_aa を zip で回すだけ)
@@ -1126,7 +1130,7 @@ class AXS4150(BaseRule):
                     main = pep_seq[:len(pep_seq) - (len(pep_seq) % 3)]
                     if main:
                         try:
-                            aa = str(Seq(main).translate(table=table_id))
+                            aa = translate_codons(main, table_id)
                             internal = aa[:-1] if aa.endswith("*") else aa
                             if "*" in internal:
                                 results.append(self.feature_result(

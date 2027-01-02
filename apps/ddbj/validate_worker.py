@@ -73,7 +73,7 @@ def _validate_single_file_set(task):
     from apps.ddbj.utils.features import get_features # 追加
     
     ann_lines, fasta_content, pre_warnings = preprocess_files(ann_path, seq_path, common_only=common_only,
-                                                           source_only=source_only)
+                                                           source_only=source_only, stream_fasta=True)
     records, parse_errors, fasta_only_records = parse_ddbj_submission(
         fasta_content=fasta_content, 
         ann_path=ann_path, 
@@ -124,6 +124,10 @@ def _validate_single_file_set(task):
                         msg = f"DRR accession is not associated with this account. (Found: '{acc}')"
                         file_results.append({"file": Path(ann_path).name, "full_path": str(ann_path), "rule": "ANN0481", "level": "ERROR", "internal_ignore": False, "entry": entry_id, "feature_type": "DBLINK", "target": "sequence read archive", "message": msg, "line_number": getattr(feature, "line_number", None), "category": "auth"})
                         
+    # FASTA の全文を見るルールには、配列の行を縮めた skeleton を渡す（apps/ddbj/fasta_stream.py）
+    from apps.ddbj.fasta_stream import FastaFile
+    if isinstance(fasta_content, FastaFile):
+        fasta_content = fasta_content.build_skeleton()
     val_results = validator.run(records, ann_path, seq_path, ann_lines=ann_lines,
                                 fasta_content=fasta_content, fasta_only_records=fasta_only_records)
     file_results.extend(val_results)

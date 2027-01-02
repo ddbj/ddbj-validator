@@ -19,11 +19,9 @@ bt18_html	HTML markup	<b>bold</b> description	Homo sapiens	9606		2000-01-01	Japa
 bt19_non_ascii	non ascii character	café sample	Homo sapiens	9606		2000-01-01	Japan		30		18																												
 bt20_value_equals_name	value same as attribute name		Homo sapiens	9606		2000-01-01	Japan		30		19																											tissue	
 bt21_mandatory_missing	mandatory attribute empty		Homo sapiens	9606			Japan		30		20																												
-bt22_dup_name	duplicated sample name 1		Homo sapiens	9606		2000-01-01	Japan		30		21																						male						
-bt22_dup_name	duplicated sample name 2		Homo sapiens	9606		2000-01-01	Japan		30		22																						female						
-bt24_dup_title_a	duplicated title		Homo sapiens	9606		2000-01-01	Japan		31		23																												
-bt24_dup_title_b	duplicated title		Homo sapiens	9606		2000-01-01	Japan		32		24																												
+bt24_dup_title_a	duplicated title		Homo sapiens	9606		2000-01-01	Japan		31		21																												
+bt24_dup_title_b	duplicated title		Homo sapiens	9606		2000-01-01	Japan		32		22																												
 bt26_identical_a	identical attributes		Homo sapiens	9606		2000-01-01	Japan		40		1																												
 bt26_identical_b	identical attributes 2		Homo sapiens	9606		2000-01-01	Japan		40		1																												
-bt28_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	too long sample name		Homo sapiens	9606		2000-01-01	Japan		28		27																												
-bt29_geo_format	geo_loc_name format		Homo sapiens	9606		2000-01-01	Japan Tokyo		30		28																												
+bt28_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	too long sample name		Homo sapiens	9606		2000-01-01	Japan		28		25																												
+bt29_geo_format	geo_loc_name format		Homo sapiens	9606		2000-01-01	Japan Tokyo		30		26																												

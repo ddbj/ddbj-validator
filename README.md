@@ -261,17 +261,31 @@ NCBI_API_EMAIL=あなたのメールアドレス
 
 ## メモリ使用量
 
-本ツールは並列数に比例してメモリを消費します。1プロセスあたりのメモリ使用量は、対象となる個別の FASTA ファイルサイズに大きく依存します。メモリ不足（OOM）による強制終了を防ぐため、以下の目安を参考に `-j` の数値を調整してください。
+`ddbj` は、登録ファイルの組（`.ann` と FASTA）を 1 組ずつ 1 つのプロセスで検証します。`-j` を指定すると、その数の組を同時に検証するので、必要なメモリは**同時に検証する組のメモリの合計**になります。メモリ不足（OOM）で強制終了しないよう、下の目安で `-j` を決めてください。
 
-【メモリ消費の目安（実測値）】
+【1 組あたりのメモリの目安】
 
-* 巨大な配列データ（FASTA が数GBクラス/ヒトゲノム等）
-* 1ファイル（約3GB）の処理につき、約15GB〜18GB のメモリを消費します。
-* `-j 4` では約55GB、`-j 8` では約100GBのRAMが必要になります。
+```
+FASTA のサイズ ＋ 最も長い配列の長さ × 2 ＋ .ann のサイズ × 10 ＋ 約 0.1 GB
+```
 
-* 小さな配列データ群（FASTA が数十〜数百MBクラス/TSA や短いアセンブリ等）
-* 1ファイル（約100MB）の処理につき、約1.5GB〜2GB のメモリを消費します。
-* `-j 8` でも約8GB程度に収まるため、標準的な並列処理が可能です。
+* 配列はすべてメモリに載るので、FASTA のサイズ分は必ず使います。
+* 配列を読み込むとき、一時的に「最も長い配列の 2 本分」を使います（染色体レベルのアセンブリで効きます）。
+* `.ann` の feature が多い（数十万〜数百万行）と、`.ann` のサイズのおよそ 10 倍を使います。
+
+【実測値】（`-j 1`。1 組の検証の最大使用量）
+
+| データ | FASTA | 最長の配列 | .ann | メモリ |
+|---|---|---|---|---|
+| 配列 300 本（各 6.3 Mb） | 1.9 GB | 6.3 Mb | 0.7 MB | 2.1 GB |
+| 染色体 4 本（各約 400 Mb） | 1.6 GB | 400 Mb | 0.4 MB | 2.5 GB |
+| assembly_gap 100 万個 | 0.4 GB | 0.4 Mb | 111 MB | 1.7 GB |
+
+【`-j` の決め方】
+
+* 同時に検証される組のメモリの合計がマシンのメモリに収まるようにします。たとえば上の「染色体 4 本」と同じ大きさの組が 4 つあるとき、`-j 4` で約 10 GB 使います。
+* 数 GB の FASTA（ヒトなど真核生物のゲノム）を複数検証するときは、大きい組の数だけ `-j` を上げるとメモリが足りなくなることがあります。メモリが足りなければ `-j` を下げてください。
+* `-j` を指定しないときは、CPU の数に合わせて自動で決まります（最大 8）。
 
 ## 動作の仕組みと出力結果
 
@@ -849,17 +863,31 @@ NCBI_API_EMAIL=your_email_address
 
 ## Memory Usage
 
-This tool consumes memory proportional to the number of parallel processes. The memory usage per process is highly dependent on the size of the individual FASTA file being processed. To prevent forced termination due to Out of Memory (OOM) errors, please adjust the `-j` value using the following guidelines.
+`ddbj` validates each pair of submission files (`.ann` and FASTA) in one process. With `-j`, that many pairs are validated at the same time, so the memory you need is the **total for the pairs validated at the same time**. To avoid being killed for running out of memory (OOM), choose `-j` with the estimates below.
 
-[Memory Consumption Guidelines (Measured Values)]
+[Estimated memory per pair]
 
-* Large sequence data (FASTA files in the gigabyte range/Human genome, etc.)
-* Processing 1 file (approx. 3GB) consumes about 15GB to 18GB of memory.
-* `-j 4` requires about 55GB, and `-j 8` requires about 100GB of RAM.
+```
+FASTA size + length of the longest sequence x 2 + .ann size x 10 + about 0.1 GB
+```
 
-* Small sequence data sets (FASTA files in the tens to hundreds of megabytes range/TSA, short assemblies, etc.)
-* Processing 1 file (approx. 100MB) consumes about 1.5GB to 2GB of memory.
-* Even with `-j 8`, memory usage stays around 8GB, allowing for standard parallel processing.
+* All sequences are held in memory, so the FASTA size is always needed.
+* While reading the sequences, memory for two copies of the longest sequence is used for a moment (this matters for chromosome-level assemblies).
+* If the `.ann` has many features (hundreds of thousands to millions of lines), it takes about 10 times the `.ann` size.
+
+[Measured] (`-j 1`; the peak for validating one pair)
+
+| Data | FASTA | Longest sequence | .ann | Memory |
+|---|---|---|---|---|
+| 300 sequences (6.3 Mb each) | 1.9 GB | 6.3 Mb | 0.7 MB | 2.1 GB |
+| 4 chromosomes (about 400 Mb each) | 1.6 GB | 400 Mb | 0.4 MB | 2.5 GB |
+| 1 million assembly_gap features | 0.4 GB | 0.4 Mb | 111 MB | 1.7 GB |
+
+[Choosing `-j`]
+
+* Keep the total for the pairs validated at the same time within the machine's memory. For example, with four pairs the size of "4 chromosomes" above, `-j 4` uses about 10 GB.
+* When validating several multi-gigabyte FASTA files (eukaryotic genomes such as human), raising `-j` to the number of large pairs can run out of memory. Lower `-j` if memory is short.
+* Without `-j`, the number is set from the number of CPUs (at most 8).
 
 ## How It Works and Output Results
 

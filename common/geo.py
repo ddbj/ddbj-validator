@@ -11,6 +11,7 @@ common/resources/geo/ の parquet を遅延ロードし、座標が国ポリゴ�
 """
 import json
 import logging
+import os
 import re
 
 logger = logging.getLogger(__name__)
@@ -48,6 +49,11 @@ class GeoChecker:
         if self._loaded:
             return self._available
         self._loaded = True
+        # pyarrow 26 の既定のメモリ確保（mimalloc 3.4）は 2 MB の大きなページを要求する。空きメモリが細切れの
+        # 計算機ではカーネルが空きを作ろうとして、1 MB の parquet の読み込みに数秒〜30 秒ほどかかる
+        # （試した 4 台のうち 2 台。pyarrow 24 と、system の確保では要求しない。2026-12-30）。
+        # pyarrow は読み込まれるときに方式を決めるので、pandas / geopandas の import より前に設定する
+        os.environ.setdefault("ARROW_DEFAULT_MEMORY_POOL", "system")
         try:
             import geopandas as gpd
             from shapely.geometry import Point

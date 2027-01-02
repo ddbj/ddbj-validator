@@ -6,12 +6,15 @@
 """
 import pickle
 import shutil
+from bisect import bisect_right
+from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from apps.ddbj.preprocessor import preprocess_files, ANN_EXTENSIONS
 from apps.ddbj.parser import parse_ddbj_submission, strip_terminator, has_seq_cleanup_chars, SEQ_CLEANUP_PATTERN
+from apps.ddbj.fasta_stream import fixed_seq_write_fast
 from apps.ddbj.utils.translation import get_cds_translation_params, get_insdc_translation
 from common.features import get_features, get_expected_transl_table
 
@@ -84,7 +87,7 @@ def _apply_autofix_worker(task):
             ann_lines = pickle.load(f)
         records = None
     else:
-        ann_lines, fasta_content, _ = preprocess_files(ann_path, seq_path)
+        ann_lines, fasta_content, _ = preprocess_files(ann_path, seq_path, stream_fasta=True)
         records, _, _ = parse_ddbj_submission(fasta_content, ann_path, ann_lines, task.ddbj_dict or {})
     
     # -o オプションがあればそこへ。なければ入力ファイルの親へ
@@ -162,6 +165,52 @@ def _write_source_scope_ann(ann_path, file_updates, report_out_dir):
     return f"  => Cleaned ANN saved to: {fixed_ann}"
 
 
+class _UpdateIndex:
+    """提案を、当たる行の条件で引けるようにしたもの。
+
+    行ごとに全提案を見ると「行数 x 提案数」の照合になり、locus_tag などの提案が数千件あると
+    それだけで数十秒かかる（2026-12-30）。
+    """
+    def __init__(self, updates):
+        self.updates = updates
+        self.add_qualifiers = defaultdict(list)  # feature_line → 提案
+        # 条件 → 提案の番号（昇順）。COMMON の行にはどの entry の提案も当たるので、entry を問わない表も持つ
+        self._any_entry = defaultdict(list)
+        self._by_entry = defaultdict(list)
+        for i, u in enumerate(updates):
+            action = u.get("action", "")
+            old_value = str(u.get("old_value", "")).strip()
+            qualifier = str(u.get("qualifier", "")).strip()
+            if action == "update_location":
+                key = (action, str(u.get("feature_type", "")).strip(), old_value.replace(" ", ""))
+            elif action == "update_qualifier_in_feature":
+                key = (action, u.get("feature_line"), qualifier, old_value)
+            elif action == "update_qualifier":
+                key = (action, qualifier, old_value)
+            else:
+                if action == "add_qualifier":
+                    self.add_qualifiers[u.get("feature_line")].append(u)
+                continue
+            self._any_entry[key].append(i)
+            self._by_entry[str(u.get("entry", "")).strip(), key].append(i)
+
+    def next_match(self, after, active_entry, keys):
+        """after 番より後ろで、keys のどれかに当たる最初の提案を (番号, 提案) で返す。無ければ (after, None)。"""
+        best = None
+        for key in keys:
+            if active_entry in ("", "COMMON"):
+                found = (self._any_entry.get(key),)
+            else:
+                found = (self._by_entry.get((active_entry, key)), self._by_entry.get(("ALL_ENTRIES", key)))
+            for numbers in found:
+                if not numbers:
+                    continue
+                k = bisect_right(numbers, after)
+                if k < len(numbers) and (best is None or numbers[k] < best):
+                    best = numbers[k]
+        return (after, None) if best is None else (best, self.updates[best])
+
+
 def write_autofix_to_file(ann_lines, updates, out_path):
     current_entry = ""
     # 「今どの feature の中か」。継続行の qualifier を feature 単位で絞るために使う
@@ -180,6 +229,7 @@ def write_autofix_to_file(ann_lines, updates, out_path):
         if u.get("action") == "reorder_lines":
             for target, src in u.get("line_map", []):
                 line_map[int(target)] = int(src)
+    index = _UpdateIndex(updates)
 
     with open(out_path, "w", encoding="utf-8", newline="\n") as fout:
         for line_no_0, line in enumerate(ann_lines):
@@ -225,77 +275,43 @@ def write_autofix_to_file(ann_lines, updates, out_path):
             
             line_modified = False
 
-            for u in updates:
-                target_entry = str(u.get("entry", "")).strip()
-                
-                is_target_match = (
-                    target_entry == active_entry or 
-                    target_entry == "ALL_ENTRIES" or 
-                    active_entry in ("", "COMMON")
-                )
+            # この行に当たる提案だけを、提案の並び順に当てる。当てると値が変わるので、毎回引き直す
+            pos = -1
+            while True:
+                pos, u = index.next_match(pos, active_entry, (
+                    ("update_location", feat_type.strip(), loc_str.strip().replace(" ", "")),
+                    ("update_qualifier_in_feature", current_feature_line, qualifier.strip(), str(value).strip()),
+                    ("update_qualifier", qualifier.strip(), str(value).strip()),
+                ))
+                if u is None:
+                    break
+                if u["action"] == "update_location":
+                    cols[2] = str(u["new_value"])
+                    loc_str = cols[2]
+                else:
+                    if len(cols) == 3:
+                        cols.extend([str(u["qualifier"]), str(u["new_value"])])
+                    elif len(cols) == 4:
+                        cols.append(str(u["new_value"]))
+                    else:
+                        cols[4] = str(u["new_value"])
+                    qualifier = cols[3] if len(cols) > 3 else ""
+                    value = cols[4] if len(cols) > 4 else ""
+                line_modified = True
+                update_count += 1
 
-                if is_target_match:
-                    action = u.get("action", "")
-                    
-                    if action == "update_location":
-                        if feat_type.strip() == str(u.get("feature_type", "")).strip() and loc_str.strip().replace(" ", "") == str(u.get("old_value", "")).strip().replace(" ", ""):
-                            cols[2] = str(u["new_value"])
-                            loc_str = cols[2]
-                            line_modified = True
-                            update_count += 1
-                            
-                    elif action == "update_qualifier_in_feature":
-                        # feature_line で示された feature の中だけを対象にする。
-                        # codon_start のように同じ値が entry 内に多数ある qualifier 用。
-                        if current_feature_line != u.get("feature_line"):
-                            continue
-                        if qualifier.strip() != str(u.get("qualifier", "")).strip():
-                            continue
-                        if str(value).strip() != str(u.get("old_value", "")).strip():
-                            continue
-                        if len(cols) == 3:
-                            cols.extend([str(u["qualifier"]), str(u["new_value"])])
-                        elif len(cols) == 4:
-                            cols.append(str(u["new_value"]))
-                        else:
-                            cols[4] = str(u["new_value"])
-                        qualifier = cols[3] if len(cols) > 3 else ""
-                        value = cols[4] if len(cols) > 4 else ""
-                        line_modified = True
-                        update_count += 1
-
-                    elif action == "update_qualifier":
-                        q_file = qualifier.strip()
-                        q_target = str(u.get("qualifier", "")).strip()
-                        v_file = str(value).strip()
-                        v_target = str(u.get("old_value", "")).strip()
-
-                        if q_target == q_file and v_file == v_target:
-                            if len(cols) == 3:
-                                cols.extend([str(u["qualifier"]), str(u["new_value"])])
-                            elif len(cols) == 4:
-                                cols.append(str(u["new_value"]))
-                            else:
-                                cols[4] = str(u["new_value"])
-                                
-                            qualifier = cols[3] if len(cols) > 3 else ""
-                            value = cols[4] if len(cols) > 4 else ""
-                            line_modified = True
-                            update_count += 1
-                                        
             if line_modified:
                 fout.write("\t".join(cols) + "\n")
             else:
                 fout.write(line + "\n")
 
-            for u in updates:
-                if u.get("action") == "add_qualifier" and u.get("feature_line") == line_no:
-                    key = (line_no, str(u.get("qualifier", "")), str(u.get("new_value", "")))
-                    if key in added_qualifiers:
-                        continue
-                    added_qualifiers.add(key)
-                    fout.write(f"\t\t\t{u['qualifier']}\t{u['new_value']}\n")
-                    update_count += 1
+            for u in index.add_qualifiers.get(line_no, ()):
+                key = (line_no, str(u.get("qualifier", "")), str(u.get("new_value", "")))
+                if key in added_qualifiers:
+                    continue
+                added_qualifiers.add(key)
+                fout.write(f"\t\t\t{u['qualifier']}\t{u['new_value']}\n")
+                update_count += 1
                     
         for u in pending_new_features:
             if u.get("entry") == current_entry or current_entry == "":
@@ -361,37 +377,34 @@ def fast_copy_and_fix_fasta(fasta_content, dst_fasta_path):
     if not fasta_content:
         return
 
-    data = fasta_content
-    if data.startswith('>'):
-        data = data[1:]
+    from apps.ddbj.fasta_stream import fasta_blocks
 
-    blocks = data.split('\n>')
-    
     with open(dst_fasta_path, 'w', encoding='utf-8', newline='\n') as f:
-        for block in blocks:
-            if not block or block.isspace():
-                continue
-                
-            idx = block.find('\n')
-            if idx == -1:
-                # 配列がなくヘッダーのみの場合
-                f.write(f">{block}\n//\n")
-            else:
-                header = block[:idx]
-                raw_seq = block[idx+1:].lower()
-                
-                # 1. 末尾の正しい '//' を安全に除去（改行や空白が連続していても対応）
-                raw_seq = strip_terminator(raw_seq)
-                
-                # 2. 不正な文字（タブ、スペース等の空白、ハイフン、途中の //）のみを削除
-                # 元の改行（折り返し）はそのまま維持される。含まないときは正規表現をかけない（全長を作り直すため）
-                clean_seq = SEQ_CLEANUP_PATTERN.sub('', raw_seq) if has_seq_cleanup_chars(raw_seq) else raw_seq
-                
-                # 3. ヘッダー出力後、配列を出力し、最後に // を追加
-                f.write(f">{header}\n")
-                if clean_seq:
-                    # 末尾の余分な改行を一旦整理して出力
-                    f.write(clean_seq.rstrip('\r\n') + "\n")
-                f.write("//\n")
-                
+        for block in fasta_blocks(fasta_content):
+            _write_fixed_block(f, block)
+            # 次のブロックを読む前に手放す（長い染色体を 2 本同時に持たない）
+            del block
+
+
+def _write_fixed_block(f, block):
+    if not block or block.isspace():
+        return
+    idx = block.find('\n')
+    if idx == -1:
+        # 配列がなくヘッダーのみの場合
+        f.write(f">{block}\n//\n")
+        return
+    f.write(f">{block[:idx]}\n")
+    # 後始末の要らない ASCII の配列は、全長の写しを作らずに書く（結果は下の処理と同じ）
+    if not fixed_seq_write_fast(block, idx, f.write):
+        # 1. 末尾の正しい '//' を安全に除去（改行や空白が連続していても対応）
+        raw_seq = strip_terminator(block[idx+1:].lower())
+        # 2. 不正な文字（タブ、スペース等の空白、ハイフン、途中の //）のみを削除
+        # 元の改行（折り返し）はそのまま維持される。含まないときは正規表現をかけない（全長を作り直すため）
+        clean_seq = SEQ_CLEANUP_PATTERN.sub('', raw_seq) if has_seq_cleanup_chars(raw_seq) else raw_seq
+        # 3. 配列を出力（末尾の余分な改行を一旦整理して）
+        if clean_seq:
+            f.write(clean_seq.rstrip('\r\n') + "\n")
+    f.write("//\n")
+
                 
