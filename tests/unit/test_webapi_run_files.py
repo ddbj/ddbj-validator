@@ -42,9 +42,10 @@ def test_save_upload_keeps_normal_name(tmp_path):
     assert p.name == "SSUB000001.xml"
 
 
-@pytest.mark.parametrize("name", ["result.json", "status.json", "validation.log"])
+@pytest.mark.parametrize("name", ["result.json", "status.json", "validation.log", "reports", "record"])
 def test_save_upload_avoids_run_output_names(tmp_path, name):
-    """run の出力と同名で送られても上書きしない（入力が検証結果として読み出されるのを防ぐ）。"""
+    """run の出力と同名で送られても上書きしない（入力が検証結果として読み出されるのを防ぐ）。
+    validator が作るディレクトリの名前も避ける（作れずに落ちる）。"""
     p = runner.save_upload(tmp_path, "biosample", name, b"payload")
     assert p.name == f"biosample_{name}"
     assert not (tmp_path / name).exists()

@@ -256,7 +256,7 @@ async def create_validation(
     # 呼び出し側が指定する（省略時は top-level から推測。runner._plan_record）。
     # 名前が record_db なのは、この file 内の「db モード」（MODE_FLAG_DB）と別物だから。
     record_db: str = Form(
-        None, description="ddbj_record 専用。bioproject / biosample / dra。"
+        None, description="ddbj_record 専用。bioproject / biosample / dra / trad。"
                           "省略時は record の top-level から推測する（同居していると決まらない）"),
     # ddbj_annotation 専用。common = COMMON だけ（既定）、source = COMMON と source（autofix 済み .ann を fixed に出す）
     scope: str = Form(None, description="ddbj_annotation 専用。common（既定）/ source"),
@@ -309,7 +309,7 @@ async def create_validation(
         # サンプルごとに package を持つ）のと同じ判断。web だけ黙って無視すると、
         # 指定した package で検証されたと読まれる。
         return _err("package は ddbj_record には指定できません"
-                    "（record は sample ごとに package を持ちます）", 400)
+                    "（BioSample の record は sample ごとに package を持ちます）", 400)
 
     uuid = run_event.new_uuid()
     rdir = run_event.run_dir(config.DATA_DIR, uuid)
