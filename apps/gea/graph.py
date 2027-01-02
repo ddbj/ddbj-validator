@@ -5,7 +5,6 @@ SDRF は左→右に Source → (Protocol REF)→ Sample/Extract → ... → Ass
 その node への「incoming edge」に付随するプロトコルとなる。Protocol REF の値（P-GEAD… や一時 ID）を
 IDF の Protocol Name→Type で引いて incoming protocol type 集合を得る。
 """
-import re
 
 NODE_NAMES = [
     "Source Name", "Sample Name", "Extract Name", "Labeled Extract Name",

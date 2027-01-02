@@ -62,7 +62,7 @@ def filter_results(results):
 
 def validate_set(task):
     """1 set を検証して JSONL のパスを返す。"""
-    ann_path, seq_path = task.ann_path, task.seq_path
+    ann_path = task.ann_path
     ann_name = Path(ann_path).name
     try:
         results, entry_count = _validate(task)

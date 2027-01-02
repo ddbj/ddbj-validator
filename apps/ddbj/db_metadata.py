@@ -1,10 +1,10 @@
+"""フェーズ 1 の前段: .ann をテキストのまま走査して、外部参照の問い合わせに使うキーを集める（`fast_extract_db_keys`）。
+
+集めるのは BioProject / BioSample / DRR / organism（metagenome_source・host・lab_host を含む）/ journal。
+フィーチャー走査は common/features.py、journal の DB 取得は apps/ddbj/db_meta_journal.py にある。
+"""
 import re
 import logging
-from common.features import get_features, get_organisms_from_records, get_expected_transl_table  # noqa: F401
-
-# journal は g-actual を直接引く（BioProject / BioSample / DRA は record API。2027-01-01）
-from apps.ddbj.db_meta_journal import fetch_valid_journals  # noqa: F401
-
 
 logger = logging.getLogger(__name__)
 
@@ -85,61 +85,3 @@ def fast_extract_db_keys(ann_path, seq_path, common_only=False):
         "ncbi_check_sams": ncbi_check_sams,
         "ncbi_check_sras": ncbi_check_sras
     }
-
-
-def _extract_qualifiers(records, feature_type, qualifier_key=None):
-    """
-    レコード群から特定のフィーチャー（およびQualifier）の値を抽出する。
-    qualifier_key が None の場合は、そのフィーチャーが持つ全 Qualifier の値を返す。
-    """
-
-    for record in records.values():
-        for feature in get_features(record, feature_type):
-            if qualifier_key:
-                for val in feature.qualifiers.get(qualifier_key, []):
-                    yield val
-            else:
-                for vals in feature.qualifiers.values():
-                    for val in vals:
-                        yield val
-
-def get_samds_from_records(records):
-    """
-    メモリ上のレコード（COMMON含む）から、すべての BioSample (SAMD) アクセッションを抽出する
-    """
-    samds = set()
-    samd_pattern = re.compile(r'(SAMD\d+)')
-    
-    for record in records.values():
-        # 1. カスタムパーサーの仕様: features の中から探す
-        if hasattr(record, 'features'):
-            for feature in record.features:
-                for vals in feature.qualifiers.values():
-                    if isinstance(vals, str):
-                        vals = [vals]
-                    for val in vals:
-                        match = samd_pattern.search(str(val))
-                        if match:
-                            samds.add(match.group(1))
-                            
-    return list(samds)
-    
-
-def get_projects_from_records(records):
-    return list({v.strip() for v in _extract_qualifiers(records, "DBLINK", "project") if v.strip()})
-
-
-def get_drrs_from_records(records):
-    return list({v.strip() for v in _extract_qualifiers(records, "DBLINK", "sequence read archive") if v.strip()})
-
-
-def get_journals_from_records(records):
-    return list({v.strip() for v in _extract_qualifiers(records, "REFERENCE", "journal") if v.strip()})
-
-
-    
-
-
-    
-    
-    

@@ -13,7 +13,6 @@ from common.magetab import reporter as _mr
 _TITLE = "GEA"
 
 # 後方互換（既存 import 用）
-_counts = _r.counts
 write_text_reports = _r.write_text_reports
 
 

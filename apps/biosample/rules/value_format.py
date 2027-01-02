@@ -7,7 +7,6 @@
 - BS_R0146: 属性名をそのまま値に書いている（isolate に "isolate" など）
 missing 値（not collected / not applicable / missing[: term]）は値検証の対象外（別ルールで扱う）。
 """
-import datetime
 import re
 from dateutil import parser as _dateutil_parser
 from apps.biosample.rules.base import BsRule

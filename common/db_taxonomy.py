@@ -1,12 +1,9 @@
 import logging
-import os
 import time
 
 import defusedxml.ElementTree as ET
 import psycopg2
-import requests
 
-from common.features import get_expected_transl_table, get_organisms_from_records, get_features
 from common.db_manager import execute_in_query
 from common.ncbi_api import ncbi_identity_params, ncbi_request
 

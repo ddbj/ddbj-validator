@@ -1,8 +1,7 @@
 import json
 import importlib.resources
-from pathlib import Path
 from dataclasses import dataclass, field
-from apps.ddbj.db_metadata import fetch_valid_journals
+from apps.ddbj.db_meta_journal import fetch_valid_journals
 from apps.ddbj.utils.location import circular_entry_ids
 
 # DATATYPE 値 → セットすべき is_* フラグ名（複合タイプは複数フラグ）

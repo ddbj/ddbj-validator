@@ -2,7 +2,7 @@
 
 もとは apps/ddbj/utils/features.py と apps/ddbj/db_metadata.py にあったが、
 common/db_taxonomy.py（biosample / bioproject も使う）が apps.ddbj を import する逆依存になっていたため
-common へ移した。ddbj 側の旧モジュールは互換の再エクスポートだけを残す。
+common へ移した（ddbj 側の互換の再エクスポートは 2027-01-02 に消した）。
 """
 def get_features(record, feature_type=None):
     """
@@ -37,19 +37,6 @@ def is_pseudogene(feature):
     アミノ酸翻訳）の対象から除外する。
     """
     return "pseudo" in feature.qualifiers or "pseudogene" in feature.qualifiers
-
-def get_organisms_from_records(records):
-    """
-    レコード内の source フィーチャーから organism と metagenome_source を抽出する。
-    """
-    organisms = set()
-    for record in records.values():
-        for feature in get_features(record, "source"):
-            for org in feature.qualifiers.get("organism", []):
-                organisms.add(org.strip())
-            for org in feature.qualifiers.get("metagenome_source", []):
-                organisms.add(org.strip())
-    return list(organisms)
 
 
 # main source を決めるときに「明示の main」とみなす qualifier（値の無い qualifier なので名前があるかで判定）

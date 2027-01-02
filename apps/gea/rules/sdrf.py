@@ -26,12 +26,6 @@ def _sdrf_def(context):
     return (context.definitions or {}).get("sdrf", {})
 
 
-def _kind(h):
-    """列名の種別（Characteristics[x]→Characteristics, Protocol REF→Protocol REF 等）。"""
-    m = re.match(r"^(Characteristics|Comment|Parameter Value|Factor Value|Unit)\[", h)
-    return m.group(1) if m else h
-
-
 def _has_col(sdrf, name):
     return len(sdrf.col_indices(name)) > 0
 

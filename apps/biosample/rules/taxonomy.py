@@ -113,10 +113,6 @@ class BS_R0096(BsRule):
         return out
 
 
-def _sci_or_org(info, rec):
-    return (info.get("scientific_name") if info else None) or rec.organism or ""
-
-
 class BS_R0059(BsRule):
     rule_id = "BS_R0059"
     level = "warning"

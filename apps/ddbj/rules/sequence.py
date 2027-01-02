@@ -1,5 +1,3 @@
-import json
-from pathlib import Path
 from common.rules.base import BaseRule
 from apps.ddbj.parser import fasta_entry_name
 

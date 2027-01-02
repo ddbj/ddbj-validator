@@ -46,10 +46,6 @@ def _tool_version():
     return cli_modes.tool_version("apps.metabobank")
 
 
-def _env_internal_db():
-    return cli_modes.env_internal_db()
-
-
 def _resolve_modes(args):
     return cli_modes.resolve_modes(args)
 
@@ -75,8 +71,7 @@ def _fetch_biosample_attrs(context, sub, account):
     """
     from common.magetab import biosample as _bs
     cols = _bs.ref_columns(context, default=("Comment[BioSample]", "Characteristics[biosample_accession]"))
-    _bs.fetch_attrs_gated(context, sub, account, cols, warn_prefix="metabobank BioSample fetch failed",
-                          share_account_biosamples=True)
+    _bs.fetch_attrs_gated(context, sub, account, cols, share_account_biosamples=True)
 
 
 def _fetch_refs_record_api(context, sub, account):

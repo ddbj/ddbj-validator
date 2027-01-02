@@ -45,10 +45,6 @@ def _tool_version():
     return cli_modes.tool_version("apps.gea")
 
 
-def _env_internal_db():
-    return cli_modes.env_internal_db()
-
-
 def _resolve_modes(args):
     return cli_modes.resolve_modes(args)
 
@@ -108,8 +104,7 @@ def _fetch_biosample_attrs(context, sub, account):
     allowed は GEA_REF0002 用の account_biosamples とも共有する（同一参照集合・再クエリ回避）。
     """
     from common.magetab import biosample as _bs
-    _bs.fetch_attrs_gated(context, sub, account, _bs.ref_columns(context),
-                          warn_prefix="gea BioSample fetch failed", share_account_biosamples=True)
+    _bs.fetch_attrs_gated(context, sub, account, _bs.ref_columns(context), share_account_biosamples=True)
 
 
 def _fetch_adf_record_api(context, sub, account):

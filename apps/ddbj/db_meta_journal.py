@@ -1,4 +1,4 @@
-"""db_metadata から分割: journal 関連の DB 取得関数。"""
+"""journal 関連の DB 取得関数（g-actual を直接引く。もとは db_metadata.py にあった）。"""
 import logging
 from common.db_manager import execute_in_query
 

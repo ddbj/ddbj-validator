@@ -1,15 +1,12 @@
 import re
 from pathlib import Path
-from Bio.SeqFeature import (
-    SeqFeature, FeatureLocation, ExactPosition, BeforePosition, AfterPosition,
-    CompoundLocation, BetweenPosition, OneOfPosition, WithinPosition
-)
+from Bio.SeqFeature import SeqFeature
 from Bio.SeqRecord import SeqRecord
 from Bio.Seq import Seq
 
 from apps.ddbj.location_parser import (
     LocationParseError, LocationRangeError, LocationPartialDescriptorError, LocationOrderError,
-    _parse_location_string, _parse_single_location, _parse_position,
+    _parse_location_string,
 )
 from apps.ddbj.utils.location import circular_entry_ids
 

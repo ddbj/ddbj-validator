@@ -46,14 +46,6 @@ def new_uuid():
     return str(_uuid.uuid4())
 
 
-def is_valid_uuid(value):
-    """標準 uuid 文字列（ハイフンあり）かどうか。"""
-    try:
-        return isinstance(value, str) and str(_uuid.UUID(value)) == value.lower()
-    except Exception:
-        return False
-
-
 def run_dir(data_dir, uuid):
     """DATA_DIR/<uuid[:2]>/<uuid>/。先頭 2 文字でシャーディングして 1 階層の肥大を防ぐ。"""
     return Path(data_dir) / uuid[:2] / uuid

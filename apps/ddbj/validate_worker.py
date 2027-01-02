@@ -70,7 +70,6 @@ def _validate_single_file_set(task):
 
     from apps.ddbj.preprocessor import preprocess_files
     from apps.ddbj.parser import parse_ddbj_submission
-    from apps.ddbj.utils.features import get_features # 追加
     
     ann_lines, fasta_content, pre_warnings = preprocess_files(ann_path, seq_path, common_only=common_only,
                                                            source_only=source_only, stream_fasta=True)

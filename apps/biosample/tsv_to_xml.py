@@ -6,7 +6,6 @@
 変換後の XML 文字列を返し、検証は XML 一本のパスで行う（既存 bs validator の置換方針）。
 """
 import csv
-import datetime
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from xml.dom import minidom

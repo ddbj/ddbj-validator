@@ -1,8 +1,7 @@
 """DDBJ location 文字列の解析（parser.py から分離）。"""
 import re
 from Bio.SeqFeature import (
-    SeqFeature, FeatureLocation, ExactPosition, BeforePosition, AfterPosition,
-    CompoundLocation, BetweenPosition, OneOfPosition, WithinPosition
+    FeatureLocation, ExactPosition, BeforePosition, AfterPosition, CompoundLocation,
 )
 
 

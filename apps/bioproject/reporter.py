@@ -4,7 +4,6 @@ from common import reporter as _r
 _TITLE = "BioProject"
 
 # 後方互換（既存 import 用）
-_counts = _r.counts
 write_text_reports = _r.write_text_reports
 
 

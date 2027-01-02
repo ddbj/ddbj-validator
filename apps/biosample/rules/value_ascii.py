@@ -9,7 +9,7 @@ from apps.biosample.rules.base import BsRule
 from apps.biosample.rules._util import is_missing_value, is_empty
 # 純テキストユーティリティは common に集約（bioproject と共有。app 間相互 import を避ける）。
 from common.text import (
-    _WS_RE, _HTML_RE, normalize_data_format, apply_special_chars, _non_ascii, _has_html,
+    normalize_data_format, apply_special_chars, _non_ascii, _has_html,
 )
 # XML 全要素の走査（BS_R0058 が属性以外の要素も見るため）
 from common.xmltext import non_ascii_values
