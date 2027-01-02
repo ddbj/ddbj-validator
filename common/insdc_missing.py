@@ -47,11 +47,6 @@ def reporting_terms():
     return set(_REPORTING)
 
 
-def is_valid_reporting_term(v):
-    """v が有効な "missing: <reporting term>"（CV: missing_reporting_terms）なら True。"""
-    return bool(v) and v.strip().lower() in _REPORTING
-
-
 # 空白を除去した reporting term 集合（"missing:humanidentifiable" 形）。
 # スペースだけの差を吸収した照合に使う。
 _REPORTING_NS = {re.sub(r"\s+", "", t.lower()) for t in _REPORTING}

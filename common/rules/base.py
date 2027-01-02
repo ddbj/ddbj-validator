@@ -60,15 +60,6 @@ class BaseRule:
             # フォールバック (万が一インデックスが無い場合)
             return [f for f in record.features if f.type == feature_type]
 
-    def get_features_by_locus_tag(self, record, locus_tag):
-        """
-        指定された locus_tag を持つフィーチャーを取得する。
-        """
-        if hasattr(record, 'features_by_locus_tag'):
-            return record.features_by_locus_tag.get(locus_tag, [])
-        else:
-            return [f for f in record.features if locus_tag in f.qualifiers.get("locus_tag", [])]
-
     # ==============================================================
     # クロスレコード走査ヘルパー（ルール共通の定型ロジック）
     # ==============================================================

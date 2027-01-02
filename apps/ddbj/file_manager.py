@@ -92,8 +92,3 @@ def find_file_pairs(directory_path, require_fasta=True):
         pairs.append((ann_list[0], fasta_list[0]))
                         
     return pairs, errors
-
-def get_short_path(path_str):
-    """パスの末尾3階層分を返す（レポート表示用）"""
-    p = Path(path_str)
-    return "/".join(p.parts[-3:]) if len(p.parts) >= 3 else str(p)

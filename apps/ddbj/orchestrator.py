@@ -5,8 +5,7 @@
 3. `run_autofix` ＋ `autofix.writer`                 … 提案のレビュー → fixed/ aa/ の書き出し
    （-b は `biosample.pipeline.BiosampleTsvMixin`）
 
-2026-09-15 にワーカー・書き出し・フェーズ 1・-b を別モジュールへ分けた。旧 import 互換のため
-主要シンボルはここから再エクスポートする。
+2026-09-15 にワーカー・書き出し・フェーズ 1・-b を別モジュールへ分けた。
 """
 import shutil
 from common.jsonl import dumps_line, loads as jsonl_loads
@@ -21,12 +20,8 @@ from apps.ddbj.autofix import review_and_approve_proposals, apply_proposals
 from apps.ddbj.rule_modes import get_web_mode_skip_rules
 from apps.ddbj.fetch import ExternalFetchMixin
 from apps.ddbj.biosample.pipeline import BiosampleTsvMixin
-# 旧 import 互換（apps.ddbj.orchestrator から参照していたシンボル）
-from apps.ddbj.validate_worker import ValidateTask, _validate_single_file_set  # noqa: F401
-from apps.ddbj.autofix.writer import (  # noqa: F401
-    AutofixTask, _apply_autofix_worker, write_autofix_to_file, write_clean_ann,
-    write_aa_fasta, fast_copy_and_fix_fasta,
-)
+from apps.ddbj.validate_worker import ValidateTask, _validate_single_file_set
+from apps.ddbj.autofix.writer import AutofixTask, _apply_autofix_worker
 
 
 class ValidatorPipeline(ExternalFetchMixin, BiosampleTsvMixin):

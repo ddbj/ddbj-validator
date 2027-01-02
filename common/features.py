@@ -38,19 +38,6 @@ def is_pseudogene(feature):
     """
     return "pseudo" in feature.qualifiers or "pseudogene" in feature.qualifiers
 
-def get_organisms_from_records(records):
-    """
-    レコード内の source フィーチャーから organism と metagenome_source を抽出する。
-    """
-    organisms = set()
-    for record in records.values():
-        for feature in get_features(record, "source"):
-            for org in feature.qualifiers.get("organism", []):
-                organisms.add(org.strip())
-            for org in feature.qualifiers.get("metagenome_source", []):
-                organisms.add(org.strip())
-    return list(organisms)
-
 
 # main source を決めるときに「明示の main」とみなす qualifier（値の無い qualifier なので名前があるかで判定）
 MAIN_SOURCE_QUALIFIERS = ("focus", "transgenic")

@@ -1,7 +1,5 @@
-import copy
 import re
 import logging
-from pathlib import Path
 from Bio.SeqRecord import SeqRecord
 from Bio.Seq import Seq
 from apps.ddbj.utils.features import get_features, is_pseudogene, is_common_template_feature

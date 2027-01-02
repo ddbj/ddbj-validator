@@ -1,5 +1,5 @@
 """MetaboBank validator の検証コンテキスト。bs/bp/dra と同じ skip_* 骨格。"""
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 

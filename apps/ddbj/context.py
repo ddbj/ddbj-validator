@@ -1,6 +1,5 @@
 import json
 import importlib.resources
-from pathlib import Path
 from dataclasses import dataclass, field
 from apps.ddbj.db_metadata import fetch_valid_journals
 from apps.ddbj.utils.location import circular_entry_ids

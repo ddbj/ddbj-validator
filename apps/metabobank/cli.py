@@ -46,10 +46,6 @@ def _tool_version():
     return cli_modes.tool_version("apps.metabobank")
 
 
-def _env_internal_db():
-    return cli_modes.env_internal_db()
-
-
 def _resolve_modes(args):
     return cli_modes.resolve_modes(args)
 

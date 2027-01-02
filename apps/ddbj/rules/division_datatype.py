@@ -1,4 +1,3 @@
-import re
 from collections import defaultdict
 from common.rules.base import BaseRule
 

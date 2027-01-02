@@ -58,10 +58,6 @@ def _tool_version():
     return cli_modes.tool_version("apps.biosample")
 
 
-def _env_internal_db():
-    return cli_modes.env_internal_db()
-
-
 def _resolve_modes(args):
     """-l / -n / -d / env DDBJ_VALIDATOR_INTERNAL_DB の優先順は common.cli_modes.resolve_modes（他 app と同一）。"""
     return cli_modes.resolve_modes(args)

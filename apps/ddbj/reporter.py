@@ -152,7 +152,6 @@ class ValidationReporter:
 
         # ヘッダー情報の生成
         import datetime
-        import time
         exec_date = datetime.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
         process_time_str = ""
         if start_time and end_time:
@@ -563,7 +562,6 @@ class ValidationReporter:
 
     def _write_empty_report(self, sum_path, det_path, print_console, start_time=None, end_time=None, version=None, scope=None, ncbi_failed=0):
         import datetime
-        import time
         exec_date = datetime.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
         process_time_str = ""
         if start_time and end_time:

@@ -263,7 +263,6 @@ def write_autofix_to_file(ann_lines, updates, out_path):
                 fout.write(line + "\n")
                 continue
                                 
-            entry = cols[0]
             feat_type = cols[1]
             loc_str = cols[2]
 
