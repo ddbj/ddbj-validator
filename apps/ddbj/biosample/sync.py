@@ -9,7 +9,7 @@
 """
 from pathlib import Path
 from apps.ddbj.autofix.proposal import build_proposal, update_qualifier_action
-from apps.ddbj.utils.features import get_features, is_common_template_feature
+from common.features import get_features, is_common_template_feature
 from apps.ddbj.utils.locus_tag import add_locus_tag_separator, locus_tag_prefix, split_locus_tag
 from common.format import fix_insdc_lat_lon
 from common.insdc_missing import is_missing_value

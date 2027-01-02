@@ -6,8 +6,7 @@ from Bio.SeqFeature import BeforePosition, AfterPosition
 from Bio.Data import CodonTable
 from Bio.Seq import Seq
 from apps.ddbj.utils.location import get_introns_from_join, get_feature_positions, has_remote_part
-from apps.ddbj.utils.features import is_pseudogene
-from apps.ddbj.db_metadata import get_expected_transl_table
+from common.features import is_pseudogene, get_expected_transl_table
 from apps.ddbj.parser import _parse_location_string
 from apps.ddbj.utils.translation import get_cds_translation_params, get_insdc_translation, translate_codons
 

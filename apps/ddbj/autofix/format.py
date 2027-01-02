@@ -1,6 +1,6 @@
 import re
 from Bio.SeqFeature import BeforePosition, AfterPosition
-from apps.ddbj.utils.features import get_features
+from common.features import get_features
 from apps.ddbj.autofix.proposal import (build_proposal, update_qualifier_action, update_location_action,
                                         update_qualifier_in_feature_action)
 

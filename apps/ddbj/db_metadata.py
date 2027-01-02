@@ -1,10 +1,10 @@
+"""フェーズ 1 の前段: .ann をテキストのまま走査して、外部参照の問い合わせに使うキーを集める（`fast_extract_db_keys`）。
+
+集めるのは BioProject / BioSample / DRR / organism（metagenome_source・host・lab_host を含む）/ journal。
+フィーチャー走査は common/features.py、journal の DB 取得は apps/ddbj/db_meta_journal.py にある。
+"""
 import re
 import logging
-from common.features import get_expected_transl_table  # noqa: F401
-
-# journal は g-actual を直接引く（BioProject / BioSample / DRA は record API。2027-01-01）
-from apps.ddbj.db_meta_journal import fetch_valid_journals  # noqa: F401
-
 
 logger = logging.getLogger(__name__)
 

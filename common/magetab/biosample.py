@@ -127,7 +127,7 @@ def _gated_samds(sub, cols, allowed):
     return samds
 
 
-def fetch_attrs_gated(context, sub, account, cols, warn_prefix=None, share_account_biosamples=False):
+def fetch_attrs_gated(context, sub, account, cols, share_account_biosamples=False):
     """参照 SAMD の BioSample 属性取得 ＋ account/permit ゲートの共通処理（gea/mb 共有。record API）。
 
     - `[record-api] Checking N samples...` を表示（参照 SAMD 数）
@@ -139,7 +139,7 @@ def fetch_attrs_gated(context, sub, account, cols, warn_prefix=None, share_accou
     - allowed ゲートで属性を `/api/biosample/samples?ids=` から取得し `context.biosample_attrs` に格納
       （SQL と同じ全属性。本番 DB の 500 SAMD で一致）
 
-    届かなければ record_api.Unavailable で検証を止める。`warn_prefix` は互換のため受けるだけ。
+    届かなければ record_api.Unavailable で検証を止める。
 
     share_account_biosamples=True のとき、allowed を `context.account_biosamples` にも共有する
     （gea の GEA_REF0002 用。同一の参照 SAMD 集合なので再クエリを避ける）。

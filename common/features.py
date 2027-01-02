@@ -2,7 +2,7 @@
 
 もとは apps/ddbj/utils/features.py と apps/ddbj/db_metadata.py にあったが、
 common/db_taxonomy.py（biosample / bioproject も使う）が apps.ddbj を import する逆依存になっていたため
-common へ移した。ddbj 側の旧モジュールは互換の再エクスポートだけを残す。
+common へ移した（ddbj 側の互換の再エクスポートは 2027-01-02 に消した）。
 """
 def get_features(record, feature_type=None):
     """

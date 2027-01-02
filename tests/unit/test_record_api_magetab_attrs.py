@@ -44,7 +44,7 @@ def test_attrs_are_read_only_for_allowed_samds(api, monkeypatch):
 
     monkeypatch.setattr(record_api, "biosample_samples", fake_samples)
     ctx = types.SimpleNamespace()
-    mbs.fetch_attrs_gated(ctx, _sub("SAMD00000001", "SAMD00000002"), "acct", COLS, "w",
+    mbs.fetch_attrs_gated(ctx, _sub("SAMD00000001", "SAMD00000002"), "acct", COLS,
                           share_account_biosamples=True)
     assert ctx.allowed_biosamples == {"SAMD00000001"}
     assert ctx.account_biosamples == {"SAMD00000001"}
@@ -58,7 +58,7 @@ def test_without_account_there_is_no_gate(api, monkeypatch):
     monkeypatch.setattr(record_api, "biosample_samples",
                         lambda s: {x: {"status_id": 5500, "strain": "A"} for x in s})
     ctx = types.SimpleNamespace()
-    mbs.fetch_attrs_gated(ctx, _sub("SAMD00000001", "SAMD00000002"), None, COLS, "w")
+    mbs.fetch_attrs_gated(ctx, _sub("SAMD00000001", "SAMD00000002"), None, COLS)
     assert ctx.allowed_biosamples is None
     assert set(ctx.biosample_attrs) == {"SAMD00000001", "SAMD00000002"}
 
@@ -69,4 +69,4 @@ def test_failure_stops_the_validation(api, monkeypatch):
     monkeypatch.setattr(record_api.requests, "get", boom)
     ctx = types.SimpleNamespace()
     with pytest.raises(record_api.Unavailable):
-        mbs.fetch_attrs_gated(ctx, _sub("SAMD00000001"), "acct", COLS, "w")
+        mbs.fetch_attrs_gated(ctx, _sub("SAMD00000001"), "acct", COLS)

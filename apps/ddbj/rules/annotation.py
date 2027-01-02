@@ -8,11 +8,11 @@ from apps.ddbj.rules.division_datatype import get_active_divisions
 from apps.ddbj.autofix.format import _VALID_METHOD_PATTERN, _FIX_METHOD_PATTERN
 from collections import defaultdict
 from apps.ddbj.utils.location import get_introns_from_join, crosses_origin, is_origin_junction, remote_accessions
-from apps.ddbj.utils.features import is_pseudogene
+from common.features import is_pseudogene, get_expected_transl_table
 from common.features import get_main_source, is_explicit_main_source
 from apps.ddbj.utils.locus_tag import locus_tag_prefix, split_locus_tag
 from common.jst import today as jst_today
-from common.db_taxonomy import get_expected_transl_table, tax_rank_invalid
+from common.db_taxonomy import tax_rank_invalid
 from common.geo import GeoChecker
 from datetime import date
 from dateutil import parser

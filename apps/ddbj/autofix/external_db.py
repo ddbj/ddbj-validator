@@ -2,8 +2,9 @@ import re
 import logging
 from Bio.SeqRecord import SeqRecord
 from Bio.Seq import Seq
-from apps.ddbj.utils.features import get_features, is_pseudogene, is_common_template_feature
-from apps.ddbj.db_metadata import get_expected_transl_table
+from common.features import (
+    get_features, is_pseudogene, is_common_template_feature, get_expected_transl_table,
+)
 from apps.ddbj.autofix.proposal import build_proposal, update_qualifier_action
 
 logger = logging.getLogger(__name__)
