@@ -58,6 +58,7 @@ def parse_ddbj_submission(fasta_content, ann_path, ann_lines, ddbj_dict=None):
     """
     records = {}
     parse_errors = []
+    _STR_POOL.clear()
     
     ddbj_dict = ddbj_dict or {}
     features_dict = ddbj_dict.get("features", {})
@@ -99,6 +100,7 @@ def parse_ddbj_submission(fasta_content, ann_path, ann_lines, ddbj_dict=None):
     # FASTA にのみ存在するエントリは records から外すが、配列そのものの
     # チェック (SEQ0090/SEQ5010/SEQ5040/SEQ5050 等) は行えるよう別途返す。
     fasta_only_records = _remove_empty_entries(records)
+    _STR_POOL.clear()
 
     return records, parse_errors, fasta_only_records
 
@@ -154,21 +156,42 @@ def iter_fasta_blocks(fasta_content):
 
 
 def _parse_fasta_blocks(fasta_content, records, parse_errors, ann_path):
-    """FASTA文字列をパースして SeqRecord を初期化する"""
+    """FASTA（全文の str か FastaFile）をパースして SeqRecord を初期化する"""
     if not fasta_content:
         return
 
-    for block in iter_fasta_blocks(fasta_content):
+    from apps.ddbj.fasta_stream import FastaFile, SkeletonBuilder, seq_bytes_fast
+    # FastaFile のときは、全文を見るルールに渡す skeleton を同じ読み込みで作る（issue #28。2027-01-02）
+    skeleton = SkeletonBuilder(fasta_content.starts_with_gt()) if isinstance(fasta_content, FastaFile) else None
+    blocks = fasta_content.blocks() if skeleton is not None else iter_fasta_blocks(fasta_content)
+
+    for block in blocks:
+        if skeleton is not None:
+            skeleton.add(block)
         if not block or block.isspace():
             continue
             
         idx = block.find('\n')
+        fast_parts = seq_bytes_fast(block, idx) if idx >= 0 else None
+        if fast_parts is not None:
+            # 後始末の要らない ASCII の配列: 全長の写しを作らずに bytes にする（結果は下の処理と同じ）
+            header = block[:idx]
+            del block
+            seq_id = header.split(None, 1)[0] if header else "UNKNOWN"
+            record = SeqRecord(Seq(b''.join(fast_parts)), id=seq_id, description=header.strip())
+            del fast_parts
+            record.features_by_type = {}
+            record.features_by_locus_tag = {}
+            records[seq_id] = record
+            continue
         if idx == -1:
             header = block
             raw_seq = ""
         else:
             header = block[:idx]
             raw_seq = block[idx+1:].lower()
+        # 次のブロックを読む前に手放す（長い染色体を 2 本同時に持たない）
+        del block
 
         # ヘッダーから seq_id を抽出 (Auto-cleanup メッセージの entry に使用するため)
         seq_id = header.split(None, 1)[0] if header else "UNKNOWN"
@@ -222,6 +245,9 @@ def _parse_fasta_blocks(fasta_content, records, parse_errors, ann_path):
         record.features_by_type = {}
         record.features_by_locus_tag = {}
         records[seq_id] = record
+
+    if skeleton is not None:
+        fasta_content.skeleton = skeleton.result()
 
 
 def _expand_common_template(ann_lines, records, METADATA_FIELDS):
@@ -314,6 +340,10 @@ def _expand_common_template(ann_lines, records, METADATA_FIELDS):
     return tasks, common_feature_lines
 
 
+# パース 1 回の間だけ使う文字列のまとめ先（_split_annotation_columns）。終わったら空にする
+_STR_POOL = {}
+
+
 def _split_annotation_columns(clean_line, line_no, current_entry_id,
                               current_metadata_feature, current_biological_feature,
                               qualifiers_dict, ann_path, parse_errors):
@@ -332,6 +362,13 @@ def _split_annotation_columns(clean_line, line_no, current_entry_id,
         return None
 
     cols = [c.strip() for c in cols]
+    # feature 名・qualifier 名・値は同じ文字列が何十万回も出る（gap_type / within scaffold など）。
+    # 行ごとに別の str を持たず 1 つにまとめる（issue #28。1M feature で数百 MB）
+    pool = _STR_POOL
+    for k in range(1, len(cols)):
+        if k != 2:
+            c = cols[k]
+            cols[k] = pool.setdefault(c, c)
 
     if len(cols) == 3:
         entry, feat_type, loc_str = cols

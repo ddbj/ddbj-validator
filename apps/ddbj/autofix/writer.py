@@ -14,6 +14,7 @@ from typing import Any
 
 from apps.ddbj.preprocessor import preprocess_files, ANN_EXTENSIONS
 from apps.ddbj.parser import parse_ddbj_submission, strip_terminator, has_seq_cleanup_chars, SEQ_CLEANUP_PATTERN
+from apps.ddbj.fasta_stream import fixed_seq_write_fast
 from apps.ddbj.utils.translation import get_cds_translation_params, get_insdc_translation
 from common.features import get_features, get_expected_transl_table
 
@@ -86,7 +87,7 @@ def _apply_autofix_worker(task):
             ann_lines = pickle.load(f)
         records = None
     else:
-        ann_lines, fasta_content, _ = preprocess_files(ann_path, seq_path)
+        ann_lines, fasta_content, _ = preprocess_files(ann_path, seq_path, stream_fasta=True)
         records, _, _ = parse_ddbj_submission(fasta_content, ann_path, ann_lines, task.ddbj_dict or {})
     
     # -o オプションがあればそこへ。なければ入力ファイルの親へ
@@ -376,33 +377,34 @@ def fast_copy_and_fix_fasta(fasta_content, dst_fasta_path):
     if not fasta_content:
         return
 
-    from apps.ddbj.parser import iter_fasta_blocks
+    from apps.ddbj.fasta_stream import fasta_blocks
 
     with open(dst_fasta_path, 'w', encoding='utf-8', newline='\n') as f:
-        for block in iter_fasta_blocks(fasta_content):
-            if not block or block.isspace():
-                continue
-                
-            idx = block.find('\n')
-            if idx == -1:
-                # 配列がなくヘッダーのみの場合
-                f.write(f">{block}\n//\n")
-            else:
-                header = block[:idx]
-                raw_seq = block[idx+1:].lower()
-                
-                # 1. 末尾の正しい '//' を安全に除去（改行や空白が連続していても対応）
-                raw_seq = strip_terminator(raw_seq)
-                
-                # 2. 不正な文字（タブ、スペース等の空白、ハイフン、途中の //）のみを削除
-                # 元の改行（折り返し）はそのまま維持される。含まないときは正規表現をかけない（全長を作り直すため）
-                clean_seq = SEQ_CLEANUP_PATTERN.sub('', raw_seq) if has_seq_cleanup_chars(raw_seq) else raw_seq
-                
-                # 3. ヘッダー出力後、配列を出力し、最後に // を追加
-                f.write(f">{header}\n")
-                if clean_seq:
-                    # 末尾の余分な改行を一旦整理して出力
-                    f.write(clean_seq.rstrip('\r\n') + "\n")
-                f.write("//\n")
-                
+        for block in fasta_blocks(fasta_content):
+            _write_fixed_block(f, block)
+            # 次のブロックを読む前に手放す（長い染色体を 2 本同時に持たない）
+            del block
+
+
+def _write_fixed_block(f, block):
+    if not block or block.isspace():
+        return
+    idx = block.find('\n')
+    if idx == -1:
+        # 配列がなくヘッダーのみの場合
+        f.write(f">{block}\n//\n")
+        return
+    f.write(f">{block[:idx]}\n")
+    # 後始末の要らない ASCII の配列は、全長の写しを作らずに書く（結果は下の処理と同じ）
+    if not fixed_seq_write_fast(block, idx, f.write):
+        # 1. 末尾の正しい '//' を安全に除去（改行や空白が連続していても対応）
+        raw_seq = strip_terminator(block[idx+1:].lower())
+        # 2. 不正な文字（タブ、スペース等の空白、ハイフン、途中の //）のみを削除
+        # 元の改行（折り返し）はそのまま維持される。含まないときは正規表現をかけない（全長を作り直すため）
+        clean_seq = SEQ_CLEANUP_PATTERN.sub('', raw_seq) if has_seq_cleanup_chars(raw_seq) else raw_seq
+        # 3. 配列を出力（末尾の余分な改行を一旦整理して）
+        if clean_seq:
+            f.write(clean_seq.rstrip('\r\n') + "\n")
+    f.write("//\n")
+
                 

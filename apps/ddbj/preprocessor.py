@@ -90,7 +90,8 @@ _LINE_CACHE_MAX = 100_000
 
 
 def preprocess_files(ann_path_str: str, fasta_path_str, common_only: bool = False,
-                     source_only: bool = False, read_fasta=None, cleanup: bool = True) -> tuple[list, str, list]:
+                     source_only: bool = False, read_fasta=None, cleanup: bool = True,
+                     stream_fasta: bool = False) -> tuple[list, str, list]:
     """cleanup=False は値に手を入れない読み方（patent 用）。
 
     値の前後の空白・引用符を取らない、連続する空白を詰めない、空白に似た文字を置き換えない、
@@ -275,7 +276,15 @@ def preprocess_files(ann_path_str: str, fasta_path_str, common_only: bool = Fals
     fasta_crlf_detected = False
     fasta_content = ""
 
-    if read_fasta:
+    if read_fasta and stream_fasta:
+        # 全文を読まず、ファイルの場所だけを渡す（apps/ddbj/fasta_stream.py。issue #28。2027-01-02）。
+        # 開けないときの例外は全文を読むときと同じにする。テキストモードは '\r\n' を '\n' にして渡すので、
+        # 全文を読む方でも下の '\r\n' は見つからない（ANN0035 の FASTA 側は出ない）。
+        from apps.ddbj.fasta_stream import FastaFile
+        with open(fasta_path, 'r', encoding='utf-8', errors='replace') as fin:
+            fin.read(1)
+        fasta_content = FastaFile(fasta_path)
+    elif read_fasta:
         with open(fasta_path, 'r', encoding='utf-8', errors='replace') as fin:
             fasta_content = fin.read()
             if '\r\n' in fasta_content:
